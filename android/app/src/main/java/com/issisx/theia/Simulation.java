@@ -62,6 +62,7 @@ final class Simulation {
     }
     void step(){playing=false;submit(()->publish("theia.advance(0.036)"));}
     void seek(int i){playing=false;submit(()->publish("theia.seek("+Math.max(0,i)+")"));}
+    void seekLatest(){playing=false;submit(()->publish("theia.seekLatest()"));}
     private interface Job{void run()throws Exception;}
     private void submit(Job job){if(!ready||error.get()!=null)return;worker.execute(()->{try{job.run();}catch(Throwable e){fail(e);}});}
     private void fail(Throwable e){playing=false;error.set(e.getClass().getSimpleName()+": "+e.getMessage());android.util.Log.e("Theia", "Simulation failure",e);}

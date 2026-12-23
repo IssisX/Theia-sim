@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {nativeShader} from './patch-shaders.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -20,11 +21,11 @@ try {
  fs.mkdirSync(path.join(dest,'shaders'),{recursive:true});
  const renderer=fs.readFileSync(path.join(temp,'src/renderer/webglRenderer.ts'),'utf8');
  const names=['FULLSCREEN_VERT','BACKDROP_FRAG','FLUID_VERT','FLUID_FRAG','SPARK_VERT','SPARK_FRAG','BLOOM_EXTRACT_FRAG','BLUR_FRAG','COMPOSITE_FRAG'];
- for(const name of names){const match=renderer.match(new RegExp('const '+name+' = `([\\s\\S]*?)`;'));if(!match||!match[1].startsWith('#version 300 es')||match[1].includes('${'))throw Error('Shader extraction failed: '+name);fs.writeFileSync(path.join(dest,'shaders',name+'.glsl'),match[1]);}
+ for(const name of names){const match=renderer.match(new RegExp('const '+name+' = `([\\s\\S]*?)`;'));if(!match||!match[1].startsWith('#version 300 es')||match[1].includes('${'))throw Error('Shader extraction failed: '+name);fs.writeFileSync(path.join(dest,'shaders',name+'.glsl'),nativeShader(name,match[1]));}
  const modules=['types','prng','physicsEngine','replayStore'];
  const body=modules.map(name=>`define('./${name}',function(require,module,exports){\n${fs.readFileSync(path.join(out,name+'.js'),'utf8')}\n});`).join('\n');
  const bundle=`(function(){const registry=Object.create(null),cache=Object.create(null);function define(n,f){registry[n]=f;}function require(n){if(cache[n])return cache[n].exports;if(!registry[n])throw Error('Missing module '+n);const m={exports:{}};cache[n]=m;registry[n](require,m,m.exports);return m.exports;}\n${body}\n${fs.readFileSync(path.join(root,'bridge/bridge.js'),'utf8')}\n})();`;
  fs.writeFileSync(path.join(dest,'simulation.js'),bundle);fs.writeFileSync(path.join(dest,'upstream.txt'),sha+'\n');
  run(process.execPath,[path.join(root,'scripts/verify.mjs'),dest]);
- console.log('Pinned upstream physics, nine original shaders, and bridge prepared: '+sha);
+ console.log('Pinned upstream physics, nine native shader assets, and bridge prepared: '+sha);
 } finally {fs.rmSync(temp,{recursive:true,force:true});}
