@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual installed Android activity at unfolded and cover-screen sizes."""
 import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
-PKG='com.issisx.theia.lab'
+PKG='com.issisx.theia.lab4'
 OUT=pathlib.Path('ui-results'); OUT.mkdir(exist_ok=True)
 
 def adb(*args, timeout=45):

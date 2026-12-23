@@ -41,12 +41,17 @@ public final class MainActivity extends Activity {
     private static final String[] UNITS={"°","v / vₑₛ꜀","Mᵢ / Mₑ","particles","","mass fraction","rad / T₀","×","α"};
     private static final String[] HELP={"0° head-on; 85° grazing","Multiple of mutual escape speed","Impactor mass / target mass","Requested SPH resolution","Reproduce identical initial conditions","Target iron mass / total mass","Initial target angular velocity","Bulk modulus multiplier","Monaghan viscosity coefficient"};
     private static final double[] MIN={0,.6,.05,600,1,.15,0,.6,.4}, MAX={85,2.8,.55,3600,99999999,.55,.85,1.8,2};
+    private static final double[] SLIDER_STEP={.5,.01,.01,100,1,.01,.01,.05,.05};
+    private static final float[] RATES={.5f,1f,1.5f,2f,2.5f,3f,3.5f,4f};
     private final Handler main=new Handler(Looper.getMainLooper());
     private Simulation sim; private SpaceRenderer renderer; private GLSurfaceView surface;
     private LinearLayout root,header,work,inspector,inspectorHeader,body,footer,dock,transport,nav;
     private View dockGap;
     private FrameLayout stage;
     private ScrollView scroll;
+    private TextView rateStatus;
+    private final SeekBar[] parameterSliders=new SeekBar[PARAM.length];
+    private final TextView[] recommendations=new TextView[PARAM.length];
     private TextView scenario,status,time,play,step,reset,speed,modeLabel,legend,hint,exitCinema,panelTitle,expand,stageRun;
     private TextView[] tabs=new TextView[4], values=new TextView[PARAM.length], detailValues;
     private TextView presetButton,presetDetail,summary,frameLabel,discard;
@@ -83,7 +88,7 @@ public final class MainActivity extends Activity {
         header=row();header.setPadding(dp(12),dp(3),dp(8),dp(3));
         LinearLayout identity=column();TextView brand=text("THEIA  /  IMPACT LAB",12,ACCENT,true);brand.setLetterSpacing(.07f);identity.addView(brand);
         scenario=text(PRESETS[0],16,INK,true);scenario.setMaxLines(1);scenario.setEllipsize(android.text.TextUtils.TruncateAt.END);identity.addView(scenario);header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout clock=column();clock.setGravity(Gravity.END);status=text("LOADING",10,SECONDARY,true);time=text("T+ — h",13,INK,true);clock.addView(status);clock.addView(time);fixed(header,clock,-2,-2,8);
+        LinearLayout clock=column();clock.setGravity(Gravity.END);status=text("LOADING",10,SECONDARY,true);time=text("T+ — h",13,INK,true);clock.addView(status);clock.addView(time);rateStatus=text("",10,SECONDARY,false);rateStatus.setVisibility(View.GONE);clock.addView(rateStatus);fixed(header,clock,-2,-2,8);
         fixed(header,action("Focus",()->setCinema(true)),64,48,0);root.addView(header,new LinearLayout.LayoutParams(-1,-2));divider(root);
         work=row();work.setGravity(Gravity.TOP);root.addView(work,new LinearLayout.LayoutParams(-1,0,1));
         stage=new FrameLayout(this);stage.setBackgroundColor(BG);work.addView(stage,new LinearLayout.LayoutParams(0,-1,1));
@@ -100,8 +105,8 @@ public final class MainActivity extends Activity {
         footer=column();footer.setPadding(dp(12),dp(6),dp(12),dp(8));inspector.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setVisibility(View.GONE);
         divider(root);dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(5));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
         transport=row();reset=action("Reset",this::resetRun);fixed(transport,reset,58,48,5);play=action("Launch",this::togglePlay);style(play,false,true);transport.addView(play,new LinearLayout.LayoutParams(0,dp(48),1));
-        step=action("Step",()->{if(canAct())sim.step();});LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(58),dp(48));st.leftMargin=dp(5);transport.addView(step,st);
-        speed=action("1×",this::chooseSpeed);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(52),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
+        step=action("Step",this::stepRun);LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(58),dp(48));st.leftMargin=dp(5);transport.addView(step,st);
+        speed=action("1×",this::chooseSpeed);speed.setContentDescription("Playback rate: 1×");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(64),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
         dockGap=new View(this);dock.addView(dockGap,new LinearLayout.LayoutParams(1,dp(4)));nav=row();for(int i=0;i<4;i++){final int k=i;tabs[i]=action(TABS[i],()->togglePanel(k));tabs[i].setTextSize(12);tabs[i].setPadding(dp(4),dp(3),dp(4),dp(3));flex(nav,tabs[i],i<3?4:0);}dock.addView(nav);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)root.post(this::applyLayout);});
         work.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)work.post(this::applyLayout);});
@@ -122,24 +127,74 @@ public final class MainActivity extends Activity {
     private void layout(View v,int w,int h,float weight){LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();if(lp.width!=w||lp.height!=h||lp.weight!=weight)v.setLayoutParams(new LinearLayout.LayoutParams(w,h,weight));}
     private void setCinema(boolean yes){cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();}
     private void togglePanel(int k){if(open==k){closePanel();return;}open=k;expanded=false;renderPanel();applyLayout();}
-    private void closePanel(){open=-1;expanded=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);applyLayout();}
+    private void closePanel(){open=-1;expanded=false;scrubbing=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);applyLayout();}
     private void renderPanel(){
         if(open<0)return;panelTitle.setText(TABS[open]);for(int i=0;i<tabs.length;i++)style(tabs[i],i==open,false);
-        timeline=null;detailValues=null;body.removeAllViews();footer.removeAllViews();footer.setVisibility(View.GONE);
+        timeline=null;detailValues=null;scrubbing=false;body.removeAllViews();footer.removeAllViews();footer.setVisibility(View.GONE);
         if(open==0)experimentPanel();else if(open==1)displayPanel();else if(open==2)timelinePanel();else dataPanel();
         scroll.scrollTo(0,0);refreshUi();
     }
     private void label(String title){TextView t=text(title,11,ACCENT,true);t.setLetterSpacing(.06f);body.addView(t);space(body,5);}
     private void note(String content){TextView n=text(content,12,SECONDARY,false);n.setLineSpacing(dp(2),1);body.addView(n);space(body,8);}
-    private void experimentPanel(){
-        label("INITIAL CONDITIONS");presetButton=action(PRESETS[draftPreset]+"  ▾",this::choosePreset);presetButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);body.addView(presetButton,new LinearLayout.LayoutParams(-1,dp(48)));
-        presetDetail=text(DESCRIPTIONS[draftPreset],12,SECONDARY,false);body.addView(presetDetail);space(body,12);label("COLLISION · TAP VALUE TO EDIT");
-        for(int i=0;i<PARAM.length;i++){if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");}if(i==5){space(body,12);label("MATERIAL & SOLVER");}final int k=i;LinearLayout r=row();LinearLayout desc=column();desc.addView(text(PARAM[i],13,INK,true));desc.addView(text(HELP[i],11,SECONDARY,false));r.addView(desc,new LinearLayout.LayoutParams(0,-2,1));values[i]=action(number(i,draft[i]),()->editValue(k));values[i].setContentDescription("Edit "+PARAM[i]);values[i].setGravity(Gravity.END|Gravity.CENTER_VERTICAL);values[i].setPadding(dp(6),0,dp(8),0);fixed(r,values[i],94,48,0);r.setPadding(0,dp(3),0,dp(3));body.addView(r);if(!UNITS[i].isEmpty()){TextView u=text(UNITS[i],10,SECONDARY,false);u.setGravity(Gravity.END);u.setPadding(0,0,dp(2),0);body.addView(u);}divider(body);}
-        space(body,8);note("Presets also determine impactor spin, initial separation and volatile shell. Solver time step is unchanged; the playback-rate control adjusts wall-clock pacing.");
-        footer.setVisibility(View.VISIBLE);summary=text("",11,SECONDARY,false);footer.addView(summary);stageRun=action("Stage new run",this::stageDraft);style(stageRun,false,true);LinearLayout actions=row();discard=action("Discard",()->{draft=applied.clone();draftPreset=selected;updateDraft();});fixed(actions,discard,72,48,6);actions.addView(stageRun,new LinearLayout.LayoutParams(0,dp(48),1));footer.addView(actions);updateDraft();
+    private double[] recommended(int preset){
+        double[] p=VALUES[preset];
+        return new double[]{p[0],p[1],p[2],1200,1337,p[3],p[4],1.0,1.1};
     }
-    private void choosePreset(){new AlertDialog.Builder(this).setTitle("Collision scenario").setSingleChoiceItems(PRESETS,draftPreset,(d,which)->{draftPreset=which;System.arraycopy(VALUES[which],0,draft,0,3);draft[5]=VALUES[which][3];draft[6]=VALUES[which][4];d.dismiss();updateDraft();}).setNegativeButton("Cancel",null).show();}
-    private void updateDraft(){dirty=draftPreset!=selected||!java.util.Arrays.equals(draft,applied);if(open!=0||presetButton==null)return;presetButton.setText(PRESETS[draftPreset]+"  ▾");presetDetail.setText(DESCRIPTIONS[draftPreset]);for(int i=0;i<PARAM.length;i++){values[i].setText(number(i,draft[i]));values[i].setContentDescription("Edit "+PARAM[i]+": "+number(i,draft[i])+" "+UNITS[i]);}summary.setText(dirty?"Draft changed · current run unchanged":"Initial conditions match current run");summary.setTextColor(dirty?AMBER:SECONDARY);stageRun.setEnabled(canAct());discard.setEnabled(dirty);discard.setAlpha(dirty?1f:.5f);}
+    private int sliderProgress(int i){return (int)Math.round((draft[i]-MIN[i])/SLIDER_STEP[i]);}
+    private void experimentPanel(){
+        label("INITIAL CONDITIONS");
+        presetButton=action(PRESETS[draftPreset]+"  ▾",this::choosePreset);
+        presetButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        body.addView(presetButton,new LinearLayout.LayoutParams(-1,dp(48)));
+        presetDetail=text(DESCRIPTIONS[draftPreset],12,SECONDARY,false);body.addView(presetDetail);space(body,8);
+        body.addView(action("Use recommended settings",()->{draft=recommended(draftPreset);updateDraft();}),new LinearLayout.LayoutParams(-1,dp(48)));
+        note("Preset starting values, not a validated prediction. 1,200 particles is a balanced starting point; 600 for fast exploration, 3,600 for finer sampling at higher CPU cost.");
+        label("COLLISION · SLIDE OR TAP VALUE");
+        for(int i=0;i<PARAM.length;i++){
+            if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");}
+            if(i==5){space(body,12);label("MATERIAL & SOLVER");}
+            final int k=i;LinearLayout r=row();LinearLayout desc=column();
+            desc.addView(text(PARAM[i],13,INK,true));desc.addView(text(HELP[i],11,SECONDARY,false));
+            r.addView(desc,new LinearLayout.LayoutParams(0,-2,1));
+            values[i]=action(number(i,draft[i]),()->editValue(k));values[i].setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            fixed(r,values[i],94,48,0);body.addView(r);
+            if(i!=4){
+                SeekBar bar=new SeekBar(this);parameterSliders[i]=bar;
+                bar.setMax((int)Math.round((MAX[i]-MIN[i])/SLIDER_STEP[i]));
+                bar.setProgress(sliderProgress(i));bar.setContentDescription(PARAM[i]+" slider");styleSeek(bar);
+                body.addView(bar,new LinearLayout.LayoutParams(-1,dp(48)));
+                bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                    public void onProgressChanged(SeekBar s,int p,boolean user){
+                        if(user){draft[k]=Math.max(MIN[k],Math.min(MAX[k],Math.round((MIN[k]+p*SLIDER_STEP[k])*1000)/1000.0));updateDraft();}
+                    }
+                    public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}
+                });
+            }else{
+                parameterSliders[i]=null;
+                body.addView(action("New seed",()->{draft[k]=java.util.concurrent.ThreadLocalRandom.current().nextInt(1,100000000);updateDraft();}),new LinearLayout.LayoutParams(-1,dp(48)));
+            }
+            recommendations[i]=text("",11,SECONDARY,false);body.addView(recommendations[i]);space(body,6);divider(body);space(body,5);
+        }
+        note("Presets also determine impactor spin, initial separation and volatile shell. Playback changes pacing, never the fixed integration step.");
+        footer.setVisibility(View.VISIBLE);summary=text("",11,SECONDARY,false);footer.addView(summary);stageRun=action("Stage new run",this::stageDraft);style(stageRun,false,true);
+        LinearLayout actions=row();discard=action("Discard",()->{draft=applied.clone();draftPreset=selected;updateDraft();});
+        fixed(actions,discard,72,48,6);actions.addView(stageRun,new LinearLayout.LayoutParams(0,dp(48),1));footer.addView(actions);updateDraft();
+    }
+    private void choosePreset(){new AlertDialog.Builder(this).setTitle("Collision scenario").setSingleChoiceItems(PRESETS,draftPreset,(d,which)->{
+        draftPreset=which;System.arraycopy(VALUES[which],0,draft,0,3);draft[5]=VALUES[which][3];draft[6]=VALUES[which][4];d.dismiss();updateDraft();
+    }).setNegativeButton("Cancel",null).show();}
+    private void updateDraft(){
+        dirty=draftPreset!=selected||!java.util.Arrays.equals(draft,applied);if(open!=0||presetButton==null)return;
+        presetButton.setText(PRESETS[draftPreset]+"  ▾");presetDetail.setText(DESCRIPTIONS[draftPreset]);
+        double[] suggested=recommended(draftPreset);
+        for(int i=0;i<PARAM.length;i++){
+            values[i].setText(number(i,draft[i]));values[i].setContentDescription("Edit "+PARAM[i]+": "+number(i,draft[i])+" "+UNITS[i]);
+            if(parameterSliders[i]!=null){int p=sliderProgress(i);if(parameterSliders[i].getProgress()!=p)parameterSliders[i].setProgress(p);}
+            recommendations[i].setText("Suggested "+number(i,suggested[i])+" "+UNITS[i]+(i==4?"":" · "+number(i,MIN[i])+"–"+number(i,MAX[i])));
+        }
+        summary.setText(dirty?"Draft changed · current run unchanged":"Initial conditions match current run");
+        summary.setTextColor(dirty?AMBER:SECONDARY);stageRun.setEnabled(canAct());discard.setEnabled(dirty);discard.setAlpha(dirty?1f:.5f);
+    }
     private void editValue(int i){
         LinearLayout c=column();c.setPadding(dp(22),dp(6),dp(22),dp(8));TextView range=text("Allowed: "+number(i,MIN[i])+" – "+number(i,MAX[i])+" "+UNITS[i],13,SECONDARY,false);c.addView(range);
         EditText input=new EditText(this);input.setSingleLine(true);input.setInputType(InputType.TYPE_CLASS_NUMBER|(!integral(i)?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));input.setText(number(i,draft[i]));input.setSelectAllOnFocus(true);input.setContentDescription(PARAM[i]+" numeric input");c.addView(input,new LinearLayout.LayoutParams(-1,dp(56)));
@@ -150,8 +205,21 @@ public final class MainActivity extends Activity {
     private void resetRun(){if(!canAct())return;new AlertDialog.Builder(this).setTitle("Reset current experiment?").setMessage("Returns to its original initial conditions and clears replay history. Unapplied draft edits are kept.").setNegativeButton("Cancel",null).setPositiveButton("Reset run",(d,w)->beginStage(selected,applied.clone(),false)).show();}
     private void beginStage(int preset,double[] params,boolean apply){if(!canAct())return;beforeStage=sim.latest.get();pending=true;if(apply){selected=preset;applied=params;draft=applied.clone();draftPreset=preset;dirty=false;}
         sim.reset(KEYS[preset],(float)params[0],(float)params[1],(float)params[2],(int)params[3],(int)params[4],(float)params[5],(float)params[6],(float)params[7],(float)params[8]);renderer.frame();closePanel();refreshUi();}
-    private void togglePlay(){if(!canAct())return;float[] a=sim.latest.get();if(a!=null&&a[28]>.5f&&!sim.playing){new AlertDialog.Builder(this).setTitle("Resume from replay?").setMessage("Continuing from a recorded frame creates a new branch of the run.").setNegativeButton("Cancel",null).setPositiveButton("Resume",(d,w)->{sim.playing=true;refreshUi();}).show();}else{sim.playing=!sim.playing;refreshUi();}}
-    private void chooseSpeed(){String[] labels={"0.5×","1×","2×","4×"};float[] rates={.5f,1,2,4};int current=sim.speed==.5f?0:sim.speed==2?2:sim.speed==4?3:1;new AlertDialog.Builder(this).setTitle("Playback rate").setSingleChoiceItems(labels,current,(d,w)->{sim.speed=rates[w];speed.setText(labels[w]);d.dismiss();}).setNegativeButton("Cancel",null).show();}
+    private boolean fromReplay(){float[] a=sim.latest.get();return a!=null&&a[28]>.5f&&!sim.playing;}
+    private void confirmBranch(Runnable run){
+        if(fromReplay())new AlertDialog.Builder(this).setTitle("Continue from replay?").setMessage("Continuing from a recorded frame creates a new branch of the run.").setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->run.run()).show();
+        else run.run();
+    }
+    private void stepRun(){if(canAct())confirmBranch(()->{if(canAct())sim.step();});}
+    private void togglePlay(){if(!canAct())return;if(sim.playing){sim.playing=false;refreshUi();}else confirmBranch(()->{if(canAct()){sim.playing=true;refreshUi();}});}
+    private String rateText(float rate){return rate==Math.round(rate)?f("%.0f×",rate):f("%.1f×",rate);}
+    private void chooseSpeed(){
+        String[] labels=new String[RATES.length];int current=1;
+        for(int i=0;i<RATES.length;i++){labels[i]=rateText(RATES[i]);if(sim.speed==RATES[i])current=i;}
+        new AlertDialog.Builder(this).setTitle("Playback rate · relative to calibrated 1×")
+            .setSingleChoiceItems(labels,current,(d,w)->{sim.speed=RATES[w];speed.setText(labels[w]);speed.setContentDescription("Playback rate: "+labels[w]);d.dismiss();refreshUi();})
+            .setNegativeButton("Cancel",null).show();
+    }
 
     private void displayPanel(){
         label("VIEW / COLOR FIELD");TextView choose=action(MODES[activeMode()]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Color field").setSingleChoiceItems(MODES,activeMode(),(d,w)->{renderer.cinematic=w==0;renderer.visual=Math.max(0,w-1);d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));note(LEGENDS[activeMode()]);
@@ -163,9 +231,9 @@ public final class MainActivity extends Activity {
     private void styleSeek(SeekBar s){s.setProgressTintList(ColorStateList.valueOf(ACCENT));s.setThumbTintList(ColorStateList.valueOf(ACCENT));}
     private void timelinePanel(){label("RECORDED STATES");frameLabel=text("—",17,INK,true);body.addView(frameLabel);space(body,6);timeline=new SeekBar(this);timeline.setContentDescription("Replay timeline");styleSeek(timeline);timeline.setMax(1);body.addView(timeline,new LinearLayout.LayoutParams(-1,dp(48)));timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user){if(frameLabel!=null)frameLabel.setText("Select frame "+(p+1)+" / "+(s.getMax()+1));if(!scrubbing&&canAct())sim.seek(p);}}public void onStartTrackingTouch(SeekBar s){scrubbing=true;sim.playing=false;}public void onStopTrackingTouch(SeekBar s){scrubbing=false;if(canAct())sim.seek(s.getProgress());}});
         LinearLayout r=row();flex(r,action("First",()->{if(canAct())sim.seek(0);}),5);flex(r,action("Latest",()->{if(canAct())sim.seekLatest();}),0);body.addView(r);space(body,6);LinearLayout stepRow=row();flex(stepRow,action("Previous",()->moveFrame(-1)),5);flex(stepRow,action("Next",()->moveFrame(1)),0);body.addView(stepRow);space(body,10);note("Frames are recorded snapshots, not individual solver steps. Resume from a recorded state to branch the experiment.");}
-    private void moveFrame(int delta){float[] a=sim.latest.get();if(a!=null&&canAct()){int i=Math.max(0,Math.min((int)a[15]-1,(int)a[14]+delta));sim.seek(i);}}
+    private void moveFrame(int delta){float[] a=sim.latest.get();if(a!=null&&canAct()){int current=(int)a[14];if(a[28]<.5f&&delta<0&&a[2]>a[29]+1e-5f)sim.seek(current);else if(a[28]>.5f||delta<0){int i=Math.max(0,Math.min((int)a[15]-1,current+delta));if(i!=current||a[28]<.5f)sim.seek(i);}}}
     private void dataPanel(){
-        detailValues=new TextView[14];label("THERMODYNAMICS");metric(0,"Peak temperature","K");metric(1,"Peak pressure","GPa");metric(2,"Vapor fraction","%");space(body,12);label("MASS & ORBIT");metric(3,"Disk mass","lunar masses");metric(4,"Escaping material","%");metric(5,"Disk iron fraction","%");metric(6,"Angular momentum","Earth–Moon units");space(body,12);label("CONSERVATION");metric(7,"Energy drift","%");metric(8,"Angular momentum drift","%");note("Drift is relative to the solver's current reference state. Not a scientific validation certificate.");label("COMPUTATION");metric(9,"SPH particles","actual count");metric(10,"Render rate","frames/s");metric(11,"Solver capacity","steps/s · CPU");metric(12,"Render resolution","internal target");metric(13,"GPU","renderer");
+        detailValues=new TextView[16];label("THERMODYNAMICS");metric(0,"Peak temperature","K");metric(1,"Peak pressure","GPa");metric(2,"Vapor fraction","%");space(body,12);label("MASS & ORBIT");metric(3,"Disk mass","lunar masses");metric(4,"Escaping material","%");metric(5,"Disk iron fraction","%");metric(6,"Angular momentum","Earth–Moon units");space(body,12);label("CONSERVATION");metric(7,"Energy drift","%");metric(8,"Angular momentum drift","%");note("Drift is relative to the solver's current reference state. Not a scientific validation certificate.");label("COMPUTATION");metric(9,"SPH particles","actual count");metric(10,"Render rate","frames/s");metric(11,"Solver capacity","steps/s · CPU");metric(12,"Render resolution","internal target");metric(13,"GPU","renderer");metric(14,"Calibrated 1×","steps/s · fixed timestep");metric(15,"Playback rate","achieved / requested");
     }
     private void metric(int i,String name,String unit){LinearLayout item=column();LinearLayout line=row();line.addView(text(name,13,INK,true),new LinearLayout.LayoutParams(0,-2,1));detailValues[i]=text("—",15,ACCENT,true);detailValues[i].setGravity(Gravity.END);detailValues[i].setMaxLines(3);line.addView(detailValues[i],new LinearLayout.LayoutParams(0,-2,1));item.addView(line);item.addView(text(unit,11,SECONDARY,false));item.setPadding(0,dp(7),0,dp(7));body.addView(item);divider(body);}
     private void refreshUi(){
@@ -177,8 +245,12 @@ public final class MainActivity extends Activity {
         boolean enabled=canAct();play.setEnabled(enabled);step.setEnabled(enabled);reset.setEnabled(enabled);if(open==0&&stageRun!=null)stageRun.setEnabled(enabled);
         boolean replay=a[28]>.5f&&!sim.playing;status.setText(pending?"STAGING":sim.playing?"RUNNING":replay?"REPLAY":a[2]==0?"STAGED":"PAUSED");status.setTextColor(pending||replay?AMBER:sim.playing?GREEN:SECONDARY);
         play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch":"Resume");scenario.setText(PRESETS[selected]);time.setText(value(a[3],"T+ %.3f h"));
+        rateStatus.setVisibility(sim.playing?View.VISIBLE:View.GONE);
+        float actual=sim.clock.achieved();boolean limited=actual>0&&actual<sim.speed*.8f;
+        rateStatus.setText(sim.clock.reference<=0?"Calibrating rate…":actual<=0?"Measuring rate…":"Actual "+rateText(actual)+(limited?" · limited":""));
+        rateStatus.setTextColor(limited?AMBER:SECONDARY);
         if(timeline!=null&&!scrubbing){timeline.setMax(Math.max(0,(int)a[15]-1));timeline.setProgress((int)a[14]);timeline.setEnabled(a[15]>1&&enabled);frameLabel.setText(f("Frame %d / %d · T+ %.3f h",(int)a[14]+1,(int)a[15],a[3]));}
-        if(detailValues!=null){String[] data={value(a[4],"%.0f"),value(a[5],"%.2f"),value(a[17],"%.2f"),value(a[6],"%.4f"),value(a[7],"%.2f"),value(a[16],"%.2f"),value(a[19],"%.4f"),value(a[9],"%+.3f"),value(a[8],"%+.3f"),f("%d",(int)a[0]),f("%.1f",renderer.fps),f("%.1f",sim.physicsFps),renderer.resolution,renderer.gpu==null?"—":renderer.gpu};for(int i=0;i<data.length;i++)detailValues[i].setText(data[i]);}
+        if(detailValues!=null){String[] data={value(a[4],"%.0f"),value(a[5],"%.2f"),value(a[17],"%.2f"),value(a[6],"%.4f"),value(a[7],"%.2f"),value(a[16],"%.2f"),value(a[19],"%.4f"),value(a[9],"%+.3f"),value(a[8],"%+.3f"),f("%d",(int)a[0]),f("%.1f",renderer.fps),f("%.1f",sim.clock.capacity),renderer.resolution,renderer.gpu==null?"—":renderer.gpu,sim.clock.reference>0?f("%.2f",sim.clock.reference):"Calibrating",sim.playing&&sim.clock.actualSteps>0?rateText(sim.clock.achieved())+" / "+rateText(sim.speed):"— / "+rateText(sim.speed)};for(int i=0;i<data.length;i++)detailValues[i].setText(data[i]);}
     }
     private void attachGestures(){
         ScaleGestureDetector scale=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){renderer.autoFrame=false;renderer.distance=Math.max(2.8f,Math.min(100f,renderer.distance/d.getScaleFactor()));return true;}});
@@ -187,6 +259,6 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();active=true;sim.suspended=false;surface.onResume();main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){active=false;main.removeCallbacks(refresh);sim.suspended=true;surface.onPause();super.onPause();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.post(this::applyLayout);}
-    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(expanded){expanded=false;applyLayout();}else if(open>=0)closePanel();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(expanded){if(expand.isEnabled()){expanded=false;applyLayout();}else closePanel();}else if(open>=0)closePanel();else super.onBackPressed();}
     @Override protected void onDestroy(){active=false;main.removeCallbacks(refresh);sim.close();super.onDestroy();}
 }

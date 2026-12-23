@@ -1,0 +1,112 @@
+package com.issisx.theia;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import java.lang.reflect.Field;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Tests actual installed Android controls without relying on the external hierarchy
+ *  remaining available during immersive mode or display changes. */
+public final class LabInstrumentation extends Instrumentation {
+    private MainActivity activity;
+    @Override public void onCreate(Bundle b){super.onCreate(b);start();}
+    private interface Check{boolean run()throws Exception;}
+    private interface Work<T>{T run()throws Exception;}
+    private <T>T ui(Work<T> w)throws Exception{
+        AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> fail=new AtomicReference<>();
+        runOnMainSync(()->{try{value.set(w.run());}catch(Throwable t){fail.set(t);}});
+        if(fail.get()!=null)throw new AssertionError(fail.get());return value.get();
+    }
+    private static void check(boolean b,String m){if(!b)throw new AssertionError(m);}
+    private void waitFor(String message,Check c,long timeout)throws Exception{
+        long end=SystemClock.elapsedRealtime()+timeout;
+        while(SystemClock.elapsedRealtime()<end){if(c.run())return;SystemClock.sleep(150);}
+        throw new AssertionError(message);
+    }
+    private Object field(String key)throws Exception{Field f=MainActivity.class.getDeclaredField(key);f.setAccessible(true);return f.get(activity);}
+    private View search(View v,String text,String desc){
+        if(v.getVisibility()!=View.VISIBLE)return null;
+        if(text!=null&&v instanceof TextView&&text.contentEquals(((TextView)v).getText()))return v;
+        if(desc!=null&&v.getContentDescription()!=null&&v.getContentDescription().toString().startsWith(desc))return v;
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){View hit=search(g.getChildAt(i),text,desc);if(hit!=null)return hit;}}
+        return null;
+    }
+    private View view(String text,String desc)throws Exception{return ui(()->search(activity.getWindow().getDecorView(),text,desc));}
+    private void click(String text)throws Exception{
+        waitFor("Missing "+text,()->view(text,null)!=null,15000);
+        ui(()->{View v=search(activity.getWindow().getDecorView(),text,null);check(v!=null&&v.isEnabled()&&v.performClick(),"Cannot click "+text);return null;});
+        SystemClock.sleep(200);
+    }
+    private void dialog(String text)throws Exception{
+        waitFor("Dialog item "+text,()->{
+            AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root==null)return false;
+            for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(text)){
+                if(n.getText()!=null&&text.contentEquals(n.getText())){
+                    AccessibilityNodeInfo p=n;while(p!=null){if(p.isClickable()&&p.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;p=p.getParent();}
+                }
+            }return false;
+        },20000);SystemClock.sleep(350);
+    }
+    private void swipeSlider(String desc)throws Exception{
+        View v=view(null,desc);check(v instanceof SeekBar,"Missing "+desc);
+        ui(()->{v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()),true);return null;});
+        SystemClock.sleep(300);
+        Rect r=ui(()->{Rect x=new Rect();check(v.getGlobalVisibleRect(x),"Slider clipped");return x;});
+        float x=r.left+r.width()*.72f,y=r.exactCenterY();long t=SystemClock.uptimeMillis();
+        android.view.MotionEvent down=android.view.MotionEvent.obtain(t,t,android.view.MotionEvent.ACTION_DOWN,x,y,0);
+        android.view.MotionEvent up=android.view.MotionEvent.obtain(t,t+80,android.view.MotionEvent.ACTION_UP,x,y,0);
+        sendPointerSync(down);sendPointerSync(up);down.recycle();up.recycle();SystemClock.sleep(200);
+    }
+    private void stage()throws Exception{click("Stage new run");waitFor("Run staged",()->view("STAGED",null)!=null,30000);}
+    private void test()throws Exception{
+        Intent i=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        activity=(MainActivity)startActivitySync(i);waitFor("Model staged",()->view("STAGED",null)!=null,60000);
+        Simulation s=(Simulation)field("sim");
+        check(s.error.get()==null,"Solver error");click("Experiment");click("Expand");
+        double before=ui(()->((double[])field("draft"))[0]);swipeSlider("Impact angle slider");
+        double after=ui(()->((double[])field("draft"))[0]);check(Math.abs(after-before)>.1,"Slider didn't change draft");
+        check(((double[])ui(()->field("applied")))[0]==45,"Draft changed active run");
+        click("Use recommended settings");check(ui(()->((double[])field("draft"))[0])==45,"Recommendations not restored");
+        // Lower sampling count through its real slider; keep physical model defaults.
+        View particles=view(null,"Particle count slider");check(particles!=null,"Particle slider absent");
+        ui(()->{particles.requestRectangleOnScreen(new Rect(0,0,particles.getWidth(),particles.getHeight()),true);return null;});
+        SystemClock.sleep(200);
+        Rect r=ui(()->{Rect x=new Rect();check(particles.getGlobalVisibleRect(x),"Particle slider clipped");return x;});
+        long t=SystemClock.uptimeMillis();float x=r.left+24,y=r.exactCenterY();
+        android.view.MotionEvent d=android.view.MotionEvent.obtain(t,t,0,x,y,0),u=android.view.MotionEvent.obtain(t,t+80,1,x,y,0);
+        sendPointerSync(d);sendPointerSync(u);d.recycle();u.recycle();SystemClock.sleep(300);
+        check(ui(()->((double[])field("draft"))[3])<=1200,"Particle slider did not reduce count");
+        stage();click("Launch");waitFor("Rate calibration",()->s.clock.reference>0,90000);
+        float first=s.latest.get()[2];SystemClock.sleep(7000);float one=s.latest.get()[2]-first;check(one>0,"1x time didn't advance");
+        click("1×");dialog("2×");waitFor("2x selected",()->s.speed==2f,5000);
+        SystemClock.sleep(1000);first=s.latest.get()[2];SystemClock.sleep(7000);float two=s.latest.get()[2]-first;
+        check(two>one*1.25f,"2x failed to increase actual simulation time: "+one+" vs "+two);
+        click("2×");dialog("2.5×");check(s.speed==2.5f,"2.5x selection failed");
+        click("Pause");waitFor("Paused",()->view("PAUSED",null)!=null,15000);SystemClock.sleep(600);
+        float paused=s.latest.get()[2];SystemClock.sleep(700);check(s.latest.get()[2]==paused,"Pause advanced time");
+        click("Step");waitFor("Step advances time",()->s.latest.get()[2]>paused,20000);
+        click("Display");click("Wide");SpaceRenderer renderer=(SpaceRenderer)field("renderer");
+        check(renderer.distance==22f&&!renderer.autoFrame,"Wide not applied");
+        click("Fit bodies");check(renderer.autoFrame,"Fit not applied");click("Cutaway: off");check(renderer.cutaway,"Cutaway not applied");
+        click("Follow: on");check(!renderer.follow,"Follow not applied");click("Close");
+        click("Focus");check(ui(()->((View)field("dock")).getVisibility())==View.GONE,"Focus did not hide controls");
+        click("Exit focus");check(ui(()->((View)field("dock")).getVisibility())==View.VISIBLE,"Focus exit did not restore controls");
+        click("Data");check(view("Peak temperature",null)!=null,"Data not visible");click("Close");
+        click("Timeline");click("First");waitFor("First recorded frame",()->s.latest.get()[28]>.5f&&s.latest.get()[2]==0,30000);
+        click("Latest");waitFor("Latest recorded frame",()->s.latest.get()[2]>0,30000);click("Close");
+        click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
+        check(s.error.get()==null,"Model failure: "+s.error.get());
+        Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 2.5x, pause, step, camera, focus, data, replay, reset\n");finish(Activity.RESULT_OK,result);
+    }
+    @Override public void onStart(){try{test();}catch(Throwable t){Bundle b=new Bundle();b.putString("stream","THEIA_UI_FAIL: "+android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,b);}}
+}
