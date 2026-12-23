@@ -57,6 +57,8 @@ public final class FrameSmootherTest {
             check(pose(s)<=step+1e-5f,"no extrapolation on outage");
         }
         near(pose(s),step,1e-5f,"outage ends at computed endpoint");check(s.buffering&&s.underruns==1,"outage visible and counted once");
+        s.sample(b,t0+21_000_000_000L,false,selected);check(s.underruns==1,"pause preserves experiment underrun count");
+        b.publish(frame(0,2,2,false),false);s.sample(b,t0+22_000_000_000L,false,selected);check(s.underruns==0,"new experiment resets underrun count even while paused");
         System.out.printf(java.util.Locale.US,"PASS %d Hz, %.1f steps/s: %d moving, %d held after warmup; per-refresh displacement %.4f..%.4f; starvation bounded%n",hz,selected,moving,held,minDelta,maxDelta);
     }
     public static void main(String[] args){exactAndDiscontinuities();for(int hz:new int[]{60,120})for(float rate:new float[]{2f,4f,8f})jitter(hz,rate);System.out.println("PASS FrameSmoother: real lookahead, no ordinary jitter stalls, consecutive endpoints, exact pause/seek/reset and no extrapolation");}

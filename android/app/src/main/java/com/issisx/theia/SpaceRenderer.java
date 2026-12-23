@@ -34,6 +34,7 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
     private long visualWindowStart,visualEpoch=Long.MIN_VALUE;
     private float visualWindowTime,previousVisualTime;
     private int visualSamples,visualHeld;
+    private boolean visualStarted;
     private final FloatBuffer fluidData=ByteBuffer.allocateDirect(4200*12*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     private final FloatBuffer sparkData=ByteBuffer.allocateDirect(4400*5*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     private long last=0;private float animation=0;
@@ -115,9 +116,10 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
     private void observePresentation(long now,boolean live,float t){
         long epoch=smoother.to.epoch;
         if(!live||visualEpoch!=epoch||visualWindowStart==0||t<previousVisualTime){
-            visualEpoch=epoch;visualWindowStart=now;visualWindowTime=previousVisualTime=t;visualSamples=visualHeld=0;presentedSteps=heldPercent=0;return;
+            visualEpoch=epoch;visualWindowStart=now;visualWindowTime=previousVisualTime=t;visualSamples=visualHeld=0;visualStarted=false;presentedSteps=heldPercent=0;return;
         }
-        if(!smoother.buffering||visualSamples>0){visualSamples++;if(t==previousVisualTime)visualHeld++;}
+        if(!smoother.buffering)visualStarted=true;
+        if(visualStarted){visualSamples++;if(t==previousVisualTime)visualHeld++;}
         previousVisualTime=t;
         long elapsed=now-visualWindowStart;
         if(elapsed>=2_000_000_000L){presentedSteps=(float)((t-visualWindowTime)/.036/(elapsed/1e9));heldPercent=visualSamples==0?0:100f*visualHeld/visualSamples;

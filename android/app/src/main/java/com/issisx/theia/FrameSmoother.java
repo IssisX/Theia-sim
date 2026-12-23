@@ -44,11 +44,10 @@ final class FrameSmoother {
             double dt=last==0?0:Math.min(.25,Math.max(0,(now-last)/1e9));
             last=now;
             if(b.latest==null){snap(null);seenAnchor=null;buffering=false;return null;}
-            if(!live){b.discardPending();seenAnchor=b.anchor;snap(b.latest);buffering=false;return to.data;}
+            if(!live){if(to==null||to.epoch!=b.latest.epoch)underruns=0;b.discardPending();seenAnchor=b.anchor;snap(b.latest);buffering=false;return to.data;}
             if(seenAnchor!=b.anchor||to==null){
+                if(to==null||to.epoch!=b.anchor.epoch)underruns=0;
                 seenAnchor=b.anchor;snap(b.anchor);buffering=true;dt=0;
-                // Reset counts for a new experiment/explicit seek, not each segment.
-                underruns=0;
             }
             if(!animating){
                 if(b.pending.size()<PREFILL||!(desiredSteps>0)){buffering=true;return to.data;}
