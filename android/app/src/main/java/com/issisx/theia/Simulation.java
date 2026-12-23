@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Simulation {
     static final int HEADER=32;
     final AtomicReference<float[]> latest=new AtomicReference<>();
+    final AtomicReference<FrameSmoother.Frame> renderFrame=new AtomicReference<>();
+    private long renderEpoch;
     final AtomicReference<String> error=new AtomicReference<>();
     volatile boolean playing=false, suspended=false, ready=false;
     volatile float speed=1f;
@@ -35,12 +37,18 @@ final class Simulation {
             byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return new String(out.toByteArray(),StandardCharsets.UTF_8);
         }
     }
-    private void publish(String js)throws Exception{
+    private void publish(String js)throws Exception{publish(js,false);}
+    private void publish(String js,boolean continuous)throws Exception{
+        long started=System.nanoTime();
         try(V8ValueTypedArray value=runtime.getExecutor(js).execute()){
             float[] f=value.toFloats();
             if(f==null||f.length<HEADER)throw new IllegalStateException("Invalid simulation frame");
             int n=(int)f[0],s=(int)f[1];
             if(n<0||n>4200||s<0||s>4400||f.length!=HEADER+n*12+s*5)throw new IllegalStateException("Invalid particle layout");
+            long now=System.nanoTime();
+            if(!continuous)renderEpoch++;
+            long period=continuous?Math.max(now-started+2_000_000L,clock.reference>0&&Float.isFinite(speed)?(long)(1e9/(clock.reference*speed)):0):0;
+            renderFrame.set(new FrameSmoother.Frame(f,now,renderEpoch,period));
             latest.set(f);
         }
     }
@@ -55,7 +63,7 @@ final class Simulation {
         if(!ready||!playing||suspended||error.get()!=null){clock.pause();return;}
         long start=System.nanoTime();
         if(!clock.due(start,speed))return;
-        try{publish("theia.advance(0.036)");clock.completed(start,System.nanoTime());}
+        try{publish("theia.advance(0.036)",true);clock.completed(start,System.nanoTime());}
         catch(Throwable e){fail(e);}
     }
     void reset(String p,float a,float v,float m,int n,int seed,float core,float spin,float eos,float viscosity){

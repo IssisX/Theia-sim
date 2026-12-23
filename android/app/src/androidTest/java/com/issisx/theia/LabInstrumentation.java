@@ -62,7 +62,7 @@ public final class LabInstrumentation extends Instrumentation {
                 if(window==activity.getWindow().getDecorView())continue;
                 View found=search(window,text,null);if(found!=null&&found.isShown())return found;
             }return null;});target.set(v);return v!=null;
-        },15000);tap(target.get());SystemClock.sleep(300);
+        },15000);View chosen=target.get();boolean handled=ui(()->{View v=chosen;while(v.getParent() instanceof View){View parent=(View)v.getParent();if(parent instanceof android.widget.ListView){android.widget.ListView list=(android.widget.ListView)parent;int position=list.getPositionForView(v);if(position>=0)return list.performItemClick(v,position,list.getItemIdAtPosition(position));}v=parent;}return false;});if(!handled)tap(chosen);SystemClock.sleep(300);
     }
     private void swipeSlider(String desc)throws Exception{
         View v=view(null,desc);check(v instanceof SeekBar,"Missing "+desc);
@@ -94,10 +94,15 @@ public final class LabInstrumentation extends Instrumentation {
         sendPointerSync(d);sendPointerSync(u);d.recycle();u.recycle();SystemClock.sleep(300);
         check(ui(()->((double[])field("draft"))[3])<=1200,"Particle slider did not reduce count");
         stage();click("Launch");waitFor("Rate calibration",()->s.clock.reference>0,90000);
+        SpaceRenderer visual=(SpaceRenderer)field("renderer");long visualStart=visual.interpolatedFrames;
         float first=s.latest.get()[2];SystemClock.sleep(7000);float one=s.latest.get()[2]-first;check(one>0,"1x time didn't advance");
+        check(visual.interpolatedFrames>visualStart,"No rendered intermediate frames during actual playback");
+        check(visual.displayedTime<=s.latest.get()[2]+.0001f,"Render extrapolated beyond computed state");
+        android.util.Log.i("TheiaTest","SMOOTH_RENDER_PASS intermediate frames "+(visual.interpolatedFrames-visualStart)+" at 1x");
         click("1×");click("+");check(s.speed==1.5f,"1.5x selection failed");click("+");waitFor("2x selected",()->s.speed==2f,5000);click("Done");
         SystemClock.sleep(1000);first=s.latest.get()[2];SystemClock.sleep(7000);float two=s.latest.get()[2]-first;
         check(two>one*1.25f,"2x failed to increase actual simulation time: "+one+" vs "+two);
+        android.util.Log.i("TheiaTest","PLAYBACK_RATE_PASS real 1x/2x simulation deltas "+one+"/"+two);
         click("2×");click("+");check(s.speed==2.5f,"2.5x selection failed");click("Max");check(Float.isInfinite(s.speed),"Max failed");click("−");check(s.speed==4f,"Max to 4x failed");click("Done");
         click("Pause");waitFor("Paused",()->view("PAUSED",null)!=null,15000);SystemClock.sleep(600);
         float paused=s.latest.get()[2];SystemClock.sleep(700);check(s.latest.get()[2]==paused,"Pause advanced time");

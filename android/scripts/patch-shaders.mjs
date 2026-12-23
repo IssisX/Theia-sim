@@ -6,6 +6,19 @@ export function nativeShader(name,source){
  // GLSL specifies undefined results for reversed smoothstep edges. Restore their intended inverse.
  s=s.replace(/smoothstep\((\d+\.\d+),\s*(\d+\.\d+),\s*([^;\n]+?)\)/g,(whole,a,b,x)=>Number(a)>Number(b)?`(1.0 - smoothstep(${b}, ${a}, ${x}))`:whole);
  if(name==='FLUID_VERT'){
+  s=one(s,'in vec3 aPos;','in vec3 aPosTo;');
+  s=one(s,'in vec4 aPhys;','in vec4 aPhysTo;');
+  s=one(s,'in vec4 aEnergy;','in vec4 aEnergyTo;');
+  s=one(s,'uniform float uIs3D;',`layout(location = 4) in vec3 aPosFrom;
+layout(location = 5) in vec4 aPhysFrom;
+layout(location = 6) in vec4 aEnergyFrom;
+uniform float uInterpolation;
+uniform float uIs3D;`);
+  s=one(s,'void main() {',`void main() {
+  float blend = clamp(uInterpolation, 0.0, 1.0);
+  vec3 aPos = mix(aPosFrom, aPosTo, blend);
+  vec4 aPhys = vec4(mix(aPhysFrom.xyz, aPhysTo.xyz, blend), aPhysTo.w);
+  vec4 aEnergy = vec4(blend < 0.5 ? aEnergyFrom.x : aEnergyTo.x, mix(aEnergyFrom.yzw, aEnergyTo.yzw, blend));`);
   s=one(s,'out float vDepthStep;', 'out vec2 vLocalUv;\nout float vDepthStep;');
   s=one(s,'  vWorldPos = aPos;',`  // Four vertices per particle: no driver-dependent GL_POINT_SIZE cap or clipped center.\n  vec2 corner = vec2((gl_VertexID & 1) != 0 ? 1.0 : -1.0, (gl_VertexID & 2) != 0 ? 1.0 : -1.0);\n  vLocalUv = vec2(corner.x, -corner.y) * 0.5 + 0.5;\n  float pointDiameter = 0.0;\n  vWorldPos = aPos;`);
   s=s.replaceAll('      gl_PointSize = 0.0;','').replaceAll('    gl_PointSize = 0.0;','');

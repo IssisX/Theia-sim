@@ -6,8 +6,8 @@ android {
         applicationId 'com.issisx.theia'
         minSdk 29
         targetSdk 34
-        versionCode 5
-        versionName '0.4.1'
+        versionCode 6
+        versionName '0.5.0'
         testInstrumentationRunner 'com.issisx.theia.LabInstrumentation'
     }
     buildTypes { debug { applicationIdSuffix '.lab4' } }
@@ -19,7 +19,7 @@ dependencies { implementation 'com.caoccao.javet:javet-v8-android:6.0.2' }
 tasks.register('prepareTheiaAssets', Exec) {
     workingDir rootProject.projectDir
     commandLine 'node', 'scripts/prepare.mjs', layout.buildDirectory.dir('generated/theia-assets').get().asFile.absolutePath
-    inputs.files(rootProject.file('scripts/prepare.mjs'), rootProject.file('scripts/patch-shaders.mjs'), rootProject.file('scripts/verify.mjs'), rootProject.file('bridge/bridge.js'))
+    inputs.files(rootProject.file('scripts/prepare.mjs'), rootProject.file('scripts/patch-shaders.mjs'), rootProject.file('scripts/verify.mjs'), rootProject.file('scripts/patch-physics.mjs'), rootProject.file('scripts/verify-performance.mjs'), rootProject.file('bridge/bridge.js'))
     outputs.dir(layout.buildDirectory.dir('generated/theia-assets'))
 }
 tasks.named('preBuild').configure { dependsOn 'prepareTheiaAssets' }

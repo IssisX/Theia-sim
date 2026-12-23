@@ -13,7 +13,7 @@ function reset(preset='theia', angle, velocity, mass, count=1200, seed=1337, cor
 }
 function advance(dt){
  if(replaying){const i=recorder.currentIdx;engine.restoreSnapshot(recorder.snapshots[i],true);recorder.truncateAfter(i);lastSnap=engine.simTime;replaying=false;}
- const ev=engine.advanceFrame(dt); frame++; engine.updateTelemetry();
+ const ev=engine.advanceFrame(dt); frame++; engine.updateTelemetry(true);
  if(engine.simTime-lastSnap>=recorder.snapInterval||ev.shockTriggered){recorder.pushSnapshot(engine.captureSnapshot());lastSnap=engine.simTime;}
  return snapshot();
 }
