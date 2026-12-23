@@ -13,6 +13,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.GestureDetector;
+import android.view.ViewConfiguration;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -46,7 +48,9 @@ public final class MainActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private Simulation sim; private SpaceRenderer renderer; private GLSurfaceView surface;
     private LinearLayout root,header,work,inspector,inspectorHeader,body,footer,dock,transport,nav;
-    private View dockGap;
+    private LinearLayout focusChrome;
+    private TextView tools,focusPlay,focusStep,focusSpeed,focusTime;
+    private boolean toolsOpen=false;
     private FrameLayout stage;
     private ScrollView scroll;
     private TextView rateStatus, rateSelection, maxRate;
@@ -87,9 +91,9 @@ public final class MainActivity extends Activity {
 
     private void build(){
         root=column();root.setBackgroundColor(BG);setContentView(root);
-        header=row();header.setPadding(dp(12),dp(3),dp(8),dp(3));
-        LinearLayout identity=column();TextView brand=text("THEIA  /  IMPACT LAB",12,ACCENT,true);brand.setLetterSpacing(.07f);identity.addView(brand);
-        scenario=text(PRESETS[0],16,INK,true);scenario.setMaxLines(1);scenario.setEllipsize(android.text.TextUtils.TruncateAt.END);identity.addView(scenario);header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        header=row();header.setPadding(dp(8),0,dp(6),0);
+        LinearLayout identity=column();TextView brand=text("THEIA  /  IMPACT LAB",10,ACCENT,true);brand.setLetterSpacing(.07f);identity.addView(brand);
+        scenario=text(PRESETS[0],14,INK,true);scenario.setMaxLines(1);scenario.setEllipsize(android.text.TextUtils.TruncateAt.END);identity.addView(scenario);header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout clock=column();clock.setGravity(Gravity.END);status=text("LOADING",10,SECONDARY,true);time=text("T+ — h",13,INK,true);clock.addView(status);clock.addView(time);rateStatus=text("",10,SECONDARY,false);rateStatus.setVisibility(View.GONE);clock.addView(rateStatus);fixed(header,clock,-2,-2,8);
         fixed(header,action("Focus",()->setCinema(true)),64,48,0);root.addView(header,new LinearLayout.LayoutParams(-1,-2));divider(root);
         work=row();work.setGravity(Gravity.TOP);root.addView(work,new LinearLayout.LayoutParams(-1,0,1));
@@ -99,17 +103,17 @@ public final class MainActivity extends Activity {
         modeLabel=text("Cinematic",11,INK,true);legend=text(LEGENDS[0],10,SECONDARY,false);legend.setMaxLines(2);viewLabel.addView(modeLabel);viewLabel.addView(legend);
         FrameLayout.LayoutParams vl=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);vl.setMargins(dp(8),dp(8),dp(8),0);stage.addView(viewLabel,vl);
         hint=text("",12,AMBER,true);hint.setPadding(dp(10),dp(8),dp(10),dp(8));hint.setBackground(shape(0xf5101923,LINE,8));FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);hp.setMargins(dp(12),0,dp(12),0);stage.addView(hint,hp);hint.setVisibility(View.GONE);
-        exitCinema=action("Exit focus",()->setCinema(false));FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(-2,dp(48),Gravity.BOTTOM|Gravity.END);ep.setMargins(dp(8),0,dp(8),dp(8));stage.addView(exitCinema,ep);exitCinema.setVisibility(View.GONE);
+        buildFocusChrome();
         inspector=column();inspector.setBackgroundColor(PANEL);work.addView(inspector,new LinearLayout.LayoutParams(dp(280),-1));inspector.setVisibility(View.GONE);
-        inspectorHeader=row();inspectorHeader.setPadding(dp(12),0,dp(6),0);panelTitle=text("Experiment",17,INK,true);inspectorHeader.addView(panelTitle,new LinearLayout.LayoutParams(0,-2,1));
-        expand=action("Expand",()->{expanded=!expanded;applyLayout();});fixed(inspectorHeader,expand,72,48,4);TextView close=action("Close",this::closePanel);fixed(inspectorHeader,close,60,48,0);inspector.addView(inspectorHeader,new LinearLayout.LayoutParams(-1,-2));divider(inspector);
-        scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);scroll.setClipToPadding(true);body=column();body.setPadding(dp(12),dp(10),dp(12),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));inspector.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        footer=column();footer.setPadding(dp(12),dp(6),dp(12),dp(8));inspector.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setVisibility(View.GONE);
-        divider(root);buildRateTray();dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(5));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
-        transport=row();reset=action("Reset",this::resetRun);fixed(transport,reset,58,48,5);play=action("Launch",this::togglePlay);style(play,false,true);transport.addView(play,new LinearLayout.LayoutParams(0,dp(48),1));
-        step=action("Step",this::stepRun);LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(58),dp(48));st.leftMargin=dp(5);transport.addView(step,st);
-        speed=action("1×",()->showRateTray(rateTray.getVisibility()!=View.VISIBLE));speed.setContentDescription("Playback rate: 1×");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(64),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
-        dockGap=new View(this);dock.addView(dockGap,new LinearLayout.LayoutParams(1,dp(4)));nav=row();for(int i=0;i<4;i++){final int k=i;tabs[i]=action(TABS[i],()->togglePanel(k));tabs[i].setTextSize(12);tabs[i].setPadding(dp(4),dp(3),dp(4),dp(3));flex(nav,tabs[i],i<3?4:0);}dock.addView(nav);
+        inspectorHeader=row();inspectorHeader.setPadding(dp(12),0,dp(6),0);panelTitle=text("Experiment",15,INK,true);inspectorHeader.addView(panelTitle,new LinearLayout.LayoutParams(0,-2,1));
+        expand=action("Expand",()->{expanded=!expanded;applyLayout();});fixed(inspectorHeader,expand,64,48,3);TextView close=action("Close",this::closePanel);fixed(inspectorHeader,close,52,48,0);inspector.addView(inspectorHeader,new LinearLayout.LayoutParams(-1,-2));divider(inspector);
+        scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);scroll.setClipToPadding(true);body=column();body.setPadding(dp(8),dp(6),dp(8),dp(8));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));inspector.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        footer=column();footer.setPadding(dp(8),dp(4),dp(8),dp(4));inspector.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setVisibility(View.GONE);
+        divider(root);buildRateTray();dock=column();dock.setPadding(dp(4),dp(3),dp(4),dp(3));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
+        transport=row();reset=action("Reset",this::resetRun);fixed(transport,reset,52,48,3);play=action("Launch",this::togglePlay);style(play,false,true);transport.addView(play,new LinearLayout.LayoutParams(0,dp(48),1));
+        step=action("Step",this::stepRun);LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(48),dp(48));st.leftMargin=dp(3);transport.addView(step,st);
+        speed=action("1×",()->showRateTray(rateTray.getVisibility()!=View.VISIBLE));speed.setContentDescription("Playback rate: 1×");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(52),dp(48));sp.leftMargin=dp(3);transport.addView(speed,sp);tools=action("Tools",()->setToolsOpen(!toolsOpen));LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(dp(56),dp(48));tp.leftMargin=dp(3);transport.addView(tools,tp);dock.addView(transport);
+        nav=row();nav.setPadding(0,dp(3),0,0);for(int i=0;i<4;i++){final int k=i;tabs[i]=action(TABS[i],()->togglePanel(k));tabs[i].setTextSize(12);tabs[i].setPadding(dp(4),dp(3),dp(4),dp(3));flex(nav,tabs[i],i<3?3:0);}dock.addView(nav);nav.setVisibility(View.GONE);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)root.post(this::applyLayout);});
         work.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)work.post(this::applyLayout);});
         applyLayout();
@@ -119,17 +123,48 @@ public final class MainActivity extends Activity {
         if(work==null)return;int w=work.getWidth(),h=work.getHeight();if(w<=0||h<=0)return;
         boolean shown=open>=0&&!cinema;
         boolean wide=w>=dp(560)&&h>=dp(280);
-        boolean compactDock=w>=dp(600);dock.setOrientation(compactDock?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);dock.setGravity(Gravity.CENTER_VERTICAL);layout(transport,compactDock?0:-1,-2,compactDock?1f:0);layout(dockGap,compactDock?dp(8):1,compactDock?1:dp(4),0);layout(nav,compactDock?0:-1,-2,compactDock?1.2f:0);
+        // One transport row at every width. Secondary navigation appears only on demand.
         if(shown&&expanded){work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.GONE);inspector.setVisibility(View.VISIBLE);layout(inspector,-1,0,1);}
-        else if(shown&&wide){work.setOrientation(LinearLayout.HORIZONTAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,0,-1,1);int side=Math.min(dp(340),Math.max(dp(230),Math.round(w*.44f)));layout(inspector,side,-1,0);}
-        else if(shown){work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,-1,0,1);int ph=Math.min(dp(330),Math.round(h*.46f));if(ph<dp(144)){expanded=true;applyLayout();return;}layout(inspector,-1,ph,0);}
+        else if(shown&&wide){work.setOrientation(LinearLayout.HORIZONTAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,0,-1,1);int side=Math.min(dp(300),Math.max(dp(214),Math.round(w*.37f)));layout(inspector,side,-1,0);}
+        else if(shown){work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,-1,0,1);int ph=Math.min(dp(292),Math.round(h*.40f));if(ph<dp(144)){expanded=true;applyLayout();return;}layout(inspector,-1,ph,0);}
         else{work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.GONE);layout(stage,-1,0,1);}
-        expand.setText(expanded?"Split":"Expand");expand.setEnabled(!expanded||wide||Math.round(h*.46f)>=dp(144));
+        expand.setText(expanded?"Split":"Expand");expand.setEnabled(!expanded||wide||Math.round(h*.40f)>=dp(144));
     }
     private void layout(View v,int w,int h,float weight){LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();if(lp.width!=w||lp.height!=h||lp.weight!=weight)v.setLayoutParams(new LinearLayout.LayoutParams(w,h,weight));}
-    private void setCinema(boolean yes){if(yes)showRateTray(false);cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();}
-    private void togglePanel(int k){if(open==k){closePanel();return;}open=k;expanded=false;renderPanel();applyLayout();}
-    private void closePanel(){open=-1;expanded=false;scrubbing=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);applyLayout();}
+    private void buildFocusChrome(){
+        focusChrome=column();focusChrome.setPadding(dp(4),dp(3),dp(4),dp(4));focusChrome.setBackground(shape(0xe8101923,LINE,10));
+        focusTime=text("T+ — h",11,SECONDARY,true);focusTime.setGravity(Gravity.CENTER);focusChrome.addView(focusTime,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout controls=row();
+        focusPlay=action("Launch",this::togglePlay);focusPlay.setContentDescription("Focus playback");style(focusPlay,false,true);controls.addView(focusPlay,new LinearLayout.LayoutParams(0,dp(48),1));
+        focusStep=action("Step",this::stepRun);focusStep.setContentDescription("Focus single step");fixed(controls,focusStep,48,48,3);
+        TextView fit=action("Fit",renderer::frame);fit.setContentDescription("Focus fit bodies");fixed(controls,fit,48,48,3);
+        focusSpeed=action("1×",()->showRateTray(rateTray.getVisibility()!=View.VISIBLE));focusSpeed.setContentDescription("Focus playback rate");fixed(controls,focusSpeed,52,48,3);
+        exitCinema=action("Exit focus",()->setCinema(false));exitCinema.setTextSize(11);fixed(controls,exitCinema,72,48,0);focusChrome.addView(controls);
+        FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);ep.setMargins(dp(8),0,dp(8),dp(8));
+        stage.addView(focusChrome,ep);focusChrome.setVisibility(View.GONE);
+    }
+    private void setFocusControls(boolean show){
+        if(!cinema)return;
+        if(!show)showRateTray(false);
+        focusChrome.setVisibility(show?View.VISIBLE:View.GONE);
+        surface.setContentDescription(show?"Simulation viewport. Tap to hide focus controls; double tap to play or pause. Drag to orbit, pinch to zoom.":"Simulation viewport. Tap to show focus controls; double tap to play or pause.");
+    }
+    private void setToolsOpen(boolean yes){
+        toolsOpen=yes;nav.setVisibility(yes?View.VISIBLE:View.GONE);style(tools,yes||open>=0,false);
+        if(yes)showRateTray(false);
+    }
+    private void setCinema(boolean yes){
+        showRateTray(false);setToolsOpen(false);cinema=yes;
+        // Move the same rate control into the focus overlay; no duplicated state.
+        ViewGroup parent=(ViewGroup)rateTray.getParent();if(parent!=null)parent.removeView(rateTray);
+        if(yes)focusChrome.addView(rateTray,0,new LinearLayout.LayoutParams(-1,-2));
+        else root.addView(rateTray,root.indexOfChild(dock),new LinearLayout.LayoutParams(-1,-2));
+        header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);
+        focusChrome.setVisibility(yes?View.VISIBLE:View.GONE);if(yes)setFocusControls(true);else surface.setContentDescription("Simulation viewport");
+        getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();refreshUi();
+    }
+    private void togglePanel(int k){setToolsOpen(false);showRateTray(false);if(open==k){closePanel();return;}open=k;expanded=false;style(tools,true,false);renderPanel();applyLayout();}
+    private void closePanel(){open=-1;expanded=false;scrubbing=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);style(tools,toolsOpen,false);applyLayout();}
     private void renderPanel(){
         if(open<0)return;panelTitle.setText(TABS[open]);for(int i=0;i<tabs.length;i++)style(tabs[i],i==open,false);
         timeline=null;detailValues=null;scrubbing=false;body.removeAllViews();footer.removeAllViews();footer.setVisibility(View.GONE);
@@ -155,16 +190,14 @@ public final class MainActivity extends Activity {
         for(int i=0;i<PARAM.length;i++){
             if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");note("600 for exploration · 1,200 balanced · 3,600 finer sampling, higher CPU cost.");}
             if(i==5){space(body,12);label("MATERIAL & SOLVER");}
-            final int k=i;LinearLayout r=row();LinearLayout desc=column();
-            desc.addView(text(PARAM[i],13,INK,true));desc.addView(text(HELP[i],11,SECONDARY,false));
-            r.addView(desc,new LinearLayout.LayoutParams(0,-2,1));
-            values[i]=action(number(i,draft[i]),()->editValue(k));values[i].setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-            fixed(r,values[i],94,48,0);body.addView(r);
+            final int k=i;body.addView(text(PARAM[i],13,INK,true));
+            recommendations[i]=text("",11,SECONDARY,false);body.addView(recommendations[i]);
+            LinearLayout r=row();
             if(i!=4){
                 SeekBar bar=new SeekBar(this);parameterSliders[i]=bar;
                 bar.setMax((int)Math.round((MAX[i]-MIN[i])/SLIDER_STEP[i]));
                 bar.setProgress(sliderProgress(i));bar.setContentDescription(PARAM[i]+" slider");styleSeek(bar);
-                body.addView(bar,new LinearLayout.LayoutParams(-1,dp(48)));
+                r.addView(bar,new LinearLayout.LayoutParams(0,dp(48),1));
                 bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
                     public void onProgressChanged(SeekBar s,int p,boolean user){
                         if(user){draft[k]=Math.max(MIN[k],Math.min(MAX[k],Math.round((MIN[k]+p*SLIDER_STEP[k])*1000)/1000.0));updateDraft();}
@@ -173,9 +206,11 @@ public final class MainActivity extends Activity {
                 });
             }else{
                 parameterSliders[i]=null;
-                body.addView(action("New seed",()->{draft[k]=java.util.concurrent.ThreadLocalRandom.current().nextInt(1,100000000);updateDraft();}),new LinearLayout.LayoutParams(-1,dp(48)));
+                r.addView(action("New seed",()->{draft[k]=java.util.concurrent.ThreadLocalRandom.current().nextInt(1,100000000);updateDraft();}),new LinearLayout.LayoutParams(0,dp(48),1));
             }
-            recommendations[i]=text("",11,SECONDARY,false);body.addView(recommendations[i]);space(body,6);divider(body);space(body,5);
+            values[i]=action(number(i,draft[i]),()->editValue(k));values[i].setGravity(Gravity.CENTER);values[i].setTextSize(12);values[i].setPadding(dp(3),0,dp(3),0);
+            LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(dp(76),dp(48));vp.leftMargin=dp(4);r.addView(values[i],vp);body.addView(r);
+            divider(body);space(body,4);
         }
         note("Presets also determine impactor spin, initial separation and volatile shell. Playback changes pacing, never the fixed integration step.");
         footer.setVisibility(View.VISIBLE);summary=text("",11,SECONDARY,false);footer.addView(summary);stageRun=action("Stage new run",this::stageDraft);style(stageRun,false,true);
@@ -192,13 +227,13 @@ public final class MainActivity extends Activity {
         for(int i=0;i<PARAM.length;i++){
             values[i].setText(number(i,draft[i]));values[i].setContentDescription("Edit "+PARAM[i]+": "+number(i,draft[i])+" "+UNITS[i]);
             if(parameterSliders[i]!=null){int p=sliderProgress(i);if(parameterSliders[i].getProgress()!=p)parameterSliders[i].setProgress(p);}
-            recommendations[i].setText("Suggested "+number(i,suggested[i])+" "+UNITS[i]+(i==4?"":" · "+number(i,MIN[i])+"–"+number(i,MAX[i])));
+            recommendations[i].setText("Suggested "+number(i,suggested[i])+" "+UNITS[i]);
         }
         summary.setText(dirty?"Draft changed · current run unchanged":"Initial conditions match current run");
         summary.setTextColor(dirty?AMBER:SECONDARY);stageRun.setEnabled(canAct());discard.setEnabled(dirty);discard.setAlpha(dirty?1f:.5f);
     }
     private void editValue(int i){
-        LinearLayout c=column();c.setPadding(dp(22),dp(6),dp(22),dp(8));TextView range=text("Allowed: "+number(i,MIN[i])+" – "+number(i,MAX[i])+" "+UNITS[i],13,SECONDARY,false);c.addView(range);
+        LinearLayout c=column();c.setPadding(dp(22),dp(6),dp(22),dp(8));TextView range=text("Allowed: "+number(i,MIN[i])+" – "+number(i,MAX[i])+" "+UNITS[i],13,SECONDARY,false);c.addView(range);c.addView(text(HELP[i],12,SECONDARY,false));
         EditText input=new EditText(this);input.setSingleLine(true);input.setInputType(InputType.TYPE_CLASS_NUMBER|(!integral(i)?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));input.setText(number(i,draft[i]));input.setSelectAllOnFocus(true);input.setContentDescription(PARAM[i]+" numeric input");c.addView(input,new LinearLayout.LayoutParams(-1,dp(56)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(PARAM[i]).setView(c).setNegativeButton("Cancel",null).setPositiveButton("Set value",null).create();dialog.setOnShowListener(x->{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{double n;try{n=Double.parseDouble(input.getText().toString().trim());}catch(NumberFormatException e){input.setError("Enter a number");return;}if(!Double.isFinite(n)||n<MIN[i]||n>MAX[i]||(integral(i)&&n!=Math.rint(n))){input.setError("Enter a value within the allowed range");return;}if(!integral(i)&&n!=(Math.round(n*(i==0?10:1000))/(double)(i==0?10:1000))){input.setError(i==0?"Use at most one decimal place":"Use at most three decimal places");return;}draft[i]=n;updateDraft();dialog.dismiss();});input.requestFocus();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);input.post(()->((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));});dialog.show();
     }
@@ -232,12 +267,12 @@ public final class MainActivity extends Activity {
         fixed(r,action("Done",()->showRateTray(false)),56,48,0);rateTray.addView(r);
         root.addView(rateTray,new LinearLayout.LayoutParams(-1,-2));rateTray.setVisibility(View.GONE);
     }
-    private void showRateTray(boolean yes){rateTray.setVisibility(yes?View.VISIBLE:View.GONE);if(yes)updateRateTray();}
+    private void showRateTray(boolean yes){if(yes&&toolsOpen)setToolsOpen(false);rateTray.setVisibility(yes?View.VISIBLE:View.GONE);if(yes)updateRateTray();}
     private void adjustRate(int delta){
         int index=Float.isInfinite(sim.speed)?RATES.length:Math.round(sim.speed*2)-1;
         int next=Math.max(0,Math.min(RATES.length-1,index+delta));setRate(RATES[next]);
     }
-    private void setRate(float rate){sim.speed=rate;speed.setText(rateText(rate));speed.setContentDescription("Playback rate: "+rateText(rate));updateRateTray();refreshUi();}
+    private void setRate(float rate){sim.speed=rate;speed.setText(rateText(rate));speed.setContentDescription("Playback rate: "+rateText(rate));focusSpeed.setText(rateText(rate));focusSpeed.setContentDescription("Focus playback rate: "+rateText(rate));updateRateTray();refreshUi();}
     private void updateRateTray(){
         if(rateSlider==null)return;
         boolean max=Float.isInfinite(sim.speed);int p=max?RATES.length-1:Math.round(sim.speed*2)-1;
@@ -247,9 +282,9 @@ public final class MainActivity extends Activity {
     }
 
     private void displayPanel(){
-        label("VIEW / COLOR FIELD");TextView choose=action(MODES[activeMode()]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Color field").setSingleChoiceItems(MODES,activeMode(),(d,w)->{renderer.cinematic=w==0;renderer.visual=Math.max(0,w-1);d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));note(LEGENDS[activeMode()]);
-        label("CAMERA");LinearLayout camera=row();flex(camera,action("Fit bodies",renderer::frame),5);flex(camera,action("Wide",()->{renderer.distance=22;renderer.follow=true;renderer.autoFrame=false;}),0);body.addView(camera);space(body,5);
-        LinearLayout options=row();TextView cut=action(renderer.cutaway?"Cutaway: on":"Cutaway: off",()->{renderer.cutaway=!renderer.cutaway;renderPanel();});style(cut,renderer.cutaway,false);flex(options,cut,5);TextView follow=action(renderer.follow?"Follow: on":"Follow: off",()->{renderer.follow=!renderer.follow;renderPanel();});style(follow,renderer.follow,false);flex(options,follow,0);body.addView(options);space(body,10);note("Drag to orbit · pinch to zoom. Fit bodies resets the camera.");
+        label("COLOR FIELD");TextView choose=action(MODES[activeMode()]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Color field").setSingleChoiceItems(MODES,activeMode(),(d,w)->{renderer.cinematic=w==0;renderer.visual=Math.max(0,w-1);d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));// The viewport already shows the active color legend.
+        space(body,6);label("CAMERA");LinearLayout camera=row();flex(camera,action("Fit bodies",renderer::frame),5);flex(camera,action("Wide",()->{renderer.distance=22;renderer.follow=true;renderer.autoFrame=false;}),0);body.addView(camera);space(body,5);
+        LinearLayout options=row();TextView cut=action(renderer.cutaway?"Cutaway: on":"Cutaway: off",()->{renderer.cutaway=!renderer.cutaway;renderPanel();});style(cut,renderer.cutaway,false);flex(options,cut,5);TextView follow=action(renderer.follow?"Follow: on":"Follow: off",()->{renderer.follow=!renderer.follow;renderPanel();});style(follow,renderer.follow,false);flex(options,follow,0);body.addView(options);space(body,5);note("Drag to orbit · pinch to zoom.");
         label("RENDER QUALITY");String[] q={"Adaptive","Detail","Economy"};TextView quality=action(q[renderer.quality]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Render resolution").setSingleChoiceItems(q,renderer.quality,(d,w)->{renderer.quality=w;d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(quality,new LinearLayout.LayoutParams(-1,dp(48)));space(body,6);
         LinearLayout intensity=row();intensity.addView(text("Bloom",13,INK,true),new LinearLayout.LayoutParams(0,-2,1));TextView val=text(f("%.0f%%",renderer.bloom*100),13,ACCENT,true);intensity.addView(val);body.addView(intensity);SeekBar slider=new SeekBar(this);slider.setContentDescription("Bloom intensity");slider.setMax(100);slider.setProgress(Math.round(renderer.bloom*100));styleSeek(slider);body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user){renderer.bloom=p/100f;val.setText(p+"%");}}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
     }
@@ -264,12 +299,12 @@ public final class MainActivity extends Activity {
     private void refreshUi(){
         if(status==null)return;int m=activeMode();if(m!=mode){mode=m;modeLabel.setText(MODES[m]);legend.setText(LEGENDS[m]);}
         String error=sim.error.get()!=null?sim.error.get():renderer.error;
-        if(error!=null){status.setText("ERROR");status.setTextColor(AMBER);hint.setText(error);hint.setVisibility(View.VISIBLE);play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);if(stageRun!=null)stageRun.setEnabled(false);return;}
-        hint.setVisibility(View.GONE);float[] a=sim.latest.get();if(a==null){play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);return;}
+        if(error!=null){status.setText("ERROR");status.setTextColor(AMBER);hint.setText(error);hint.setVisibility(View.VISIBLE);play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);focusPlay.setEnabled(false);focusStep.setEnabled(false);if(stageRun!=null)stageRun.setEnabled(false);return;}
+        hint.setVisibility(View.GONE);float[] a=sim.latest.get();if(a==null){play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);focusPlay.setEnabled(false);focusStep.setEnabled(false);return;}
         if(pending&&a!=beforeStage&&a[2]==0&&KEYS[selected].equals(sim.preset)){pending=false;beforeStage=null;}
-        boolean enabled=canAct();play.setEnabled(enabled);step.setEnabled(enabled);reset.setEnabled(enabled);if(open==0&&stageRun!=null)stageRun.setEnabled(enabled);
+        boolean enabled=canAct();play.setEnabled(enabled);step.setEnabled(enabled);reset.setEnabled(enabled);focusPlay.setEnabled(enabled);focusStep.setEnabled(enabled);if(open==0&&stageRun!=null)stageRun.setEnabled(enabled);
         boolean replay=a[28]>.5f&&!sim.playing;status.setText(pending?"STAGING":sim.playing?"RUNNING":replay?"REPLAY":a[2]==0?"STAGED":"PAUSED");status.setTextColor(pending||replay?AMBER:sim.playing?GREEN:SECONDARY);
-        play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch":"Resume");scenario.setText(PRESETS[selected]);time.setText(value(a[3],"T+ %.3f h"));
+        play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch":"Resume");focusPlay.setText(play.getText());scenario.setText(PRESETS[selected]);time.setText(value(a[3],"T+ %.3f h"));focusTime.setText(time.getText()+" · "+status.getText()+" · Tap to hide controls");
         rateStatus.setVisibility(sim.playing?View.VISIBLE:View.GONE);
         float actual=sim.clock.achieved();boolean limited=actual>0&&Float.isFinite(sim.speed)&&actual<sim.speed*.8f;
         rateStatus.setText(sim.clock.reference<=0?"Calibrating rate…":actual<=0?"Measuring rate…":"Actual "+rateText(actual)+(limited?" · CPU limit":""));
@@ -280,11 +315,38 @@ public final class MainActivity extends Activity {
     }
     private void attachGestures(){
         ScaleGestureDetector scale=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){renderer.autoFrame=false;renderer.distance=Math.max(2.8f,Math.min(100f,renderer.distance/d.getScaleFactor()));return true;}});
-        surface.setOnTouchListener(new View.OnTouchListener(){float x,y;boolean multi;public boolean onTouch(View v,MotionEvent e){scale.onTouchEvent(e);switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:x=e.getX();y=e.getY();multi=false;return true;case MotionEvent.ACTION_POINTER_DOWN:multi=true;return true;case MotionEvent.ACTION_POINTER_UP:multi=true;int next=e.getActionIndex()==0?1:0;if(next<e.getPointerCount()){x=e.getX(next);y=e.getY(next);}return true;case MotionEvent.ACTION_MOVE:if(e.getPointerCount()==1){if(!multi&&!scale.isInProgress()){float density=getResources().getDisplayMetrics().density;renderer.yaw+=(e.getX()-x)/density*.009f;renderer.pitch=Math.max(-1.54f,Math.min(1.54f,renderer.pitch+(e.getY()-y)/density*.009f));}multi=false;x=e.getX();y=e.getY();}return true;case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:multi=false;return true;default:return true;}}});
+        GestureDetector tap=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){if(cinema)setFocusControls(focusChrome.getVisibility()!=View.VISIBLE);return true;}
+            @Override public boolean onDoubleTap(MotionEvent e){if(cinema)togglePlay();return true;}
+        });tap.setIsLongpressEnabled(false);
+        surface.setOnTouchListener(new View.OnTouchListener(){
+            float x,y,downX,downY;boolean multi,dragged;
+            final int slop=ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+            void cancelTap(MotionEvent e){MotionEvent c=MotionEvent.obtain(e);c.setAction(MotionEvent.ACTION_CANCEL);tap.onTouchEvent(c);c.recycle();}
+            public boolean onTouch(View v,MotionEvent e){
+                scale.onTouchEvent(e);
+                switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:x=downX=e.getX();y=downY=e.getY();multi=dragged=false;if(cinema)tap.onTouchEvent(e);return true;
+                case MotionEvent.ACTION_POINTER_DOWN:if(cinema)cancelTap(e);multi=dragged=true;return true;
+                case MotionEvent.ACTION_POINTER_UP:multi=true;int next=e.getActionIndex()==0?1:0;if(next<e.getPointerCount()){x=e.getX(next);y=e.getY(next);}return true;
+                case MotionEvent.ACTION_MOVE:
+                    if(e.getPointerCount()==1){
+                        if(!dragged&&Math.hypot(e.getX()-downX,e.getY()-downY)>slop){dragged=true;if(cinema)cancelTap(e);}
+                        if(dragged&&!multi&&!scale.isInProgress()){float density=getResources().getDisplayMetrics().density;renderer.yaw+=(e.getX()-x)/density*.009f;renderer.pitch=Math.max(-1.54f,Math.min(1.54f,renderer.pitch+(e.getY()-y)/density*.009f));}
+                        multi=false;x=e.getX();y=e.getY();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:if(cinema&&!dragged)tap.onTouchEvent(e);multi=false;return true;
+                case MotionEvent.ACTION_CANCEL:if(cinema)cancelTap(e);multi=false;return true;
+                default:return true;
+                }
+            }
+        });
     }
     @Override protected void onResume(){super.onResume();active=true;sim.suspended=false;surface.onResume();main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){active=false;main.removeCallbacks(refresh);sim.suspended=true;surface.onPause();super.onPause();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.post(this::applyLayout);}
-    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(rateTray.getVisibility()==View.VISIBLE)showRateTray(false);else if(expanded){if(expand.isEnabled()){expanded=false;applyLayout();}else closePanel();}else if(open>=0)closePanel();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(cinema){if(rateTray.getVisibility()==View.VISIBLE)showRateTray(false);else setCinema(false);}else if(rateTray.getVisibility()==View.VISIBLE)showRateTray(false);else if(toolsOpen)setToolsOpen(false);else if(expanded){if(expand.isEnabled()){expanded=false;applyLayout();}else closePanel();}else if(open>=0)closePanel();else super.onBackPressed();}
     @Override protected void onDestroy(){active=false;main.removeCallbacks(refresh);sim.close();super.onDestroy();}
 }

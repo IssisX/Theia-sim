@@ -41,11 +41,11 @@ jobs:
           for apk in app/build/outputs/apk/debug/*.apk; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           done
-          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk THEIA-Lab-v0.5.0-arm64.apk
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk THEIA-Lab-v0.5.1-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: THEIA-Lab-v0.5.0-arm64
-          path: android/THEIA-Lab-v0.5.0-arm64.apk
+          name: THEIA-Lab-v0.5.1-arm64
+          path: android/THEIA-Lab-v0.5.1-arm64.apk
           if-no-files-found: error
       - name: Enable KVM for Android UI tests
         run: |
@@ -71,14 +71,14 @@ jobs:
             adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -r "$(find app/build/outputs/apk/androidTest -name '*.apk' -print -quit)"
             adb shell am instrument -w com.issisx.theia.lab4.test/com.issisx.theia.LabInstrumentation | tee ui-results/instrumentation.txt
-            adb exec-out screencap -p > ui-results/final.png
-            adb logcat -d -t 1500 > ui-results/logcat.txt
+            adb pull /sdcard/Android/data/com.issisx.theia.lab4/files/ui-evidence/ ui-results/ || true
+            adb logcat -d > ui-results/logcat.txt
             grep -q THEIA_UI_PASS ui-results/instrumentation.txt
             grep -q 'INSTRUMENTATION_CODE: -1' ui-results/instrumentation.txt
       - name: Save runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: THEIA-Lab-v0.5.0-ui-evidence
+          name: THEIA-Lab-v0.5.1-ui-evidence
           path: android/ui-results/
           if-no-files-found: warn

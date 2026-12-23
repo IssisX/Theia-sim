@@ -50,7 +50,7 @@ public final class LabInstrumentation extends Instrumentation {
     private void tap(View v)throws Exception{
         ui(()->{v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()),true);return null;});
         SystemClock.sleep(200);
-        Rect r=ui(()->{Rect rect=new Rect();check(v.getGlobalVisibleRect(rect),"Control not visible: "+v);return rect;});
+        Rect r=ui(()->{Rect rect=new Rect();check(v.getLocalVisibleRect(rect),"Control not visible: "+v);int[] screen=new int[2];v.getLocationOnScreen(screen);rect.offset(screen[0],screen[1]);return rect;});
         long t=SystemClock.uptimeMillis();float x=r.exactCenterX(),y=r.exactCenterY();
         android.view.MotionEvent d=android.view.MotionEvent.obtain(t,t,0,x,y,0),u=android.view.MotionEvent.obtain(t,t+80,1,x,y,0);
         sendPointerSync(d);sendPointerSync(u);d.recycle();u.recycle();SystemClock.sleep(200);
@@ -62,7 +62,7 @@ public final class LabInstrumentation extends Instrumentation {
                 if(window==activity.getWindow().getDecorView())continue;
                 View found=search(window,text,null);if(found!=null&&found.isShown())return found;
             }return null;});target.set(v);return v!=null;
-        },15000);View chosen=target.get();boolean handled=ui(()->{View v=chosen;while(v.getParent() instanceof View){View parent=(View)v.getParent();if(parent instanceof android.widget.ListView){android.widget.ListView list=(android.widget.ListView)parent;int position=list.getPositionForView(v);if(position>=0)return list.performItemClick(v,position,list.getItemIdAtPosition(position));}v=parent;}return false;});if(!handled)tap(chosen);SystemClock.sleep(300);
+        },15000);View chosen=target.get();boolean handled=ui(()->{View v=chosen;while(v.getParent() instanceof View){View parent=(View)v.getParent();if(parent instanceof android.widget.ListView){android.widget.ListView list=(android.widget.ListView)parent;int position=list.getPositionForView(v);if(position>=0)return list.performItemClick(v,position,list.getItemIdAtPosition(position));}v=parent;}return false;});if(!handled){if(chosen instanceof android.widget.Button){check(ui(chosen::performClick),"Dialog button did not dispatch: "+text);}else tap(chosen);}SystemClock.sleep(300);
     }
     private void swipeSlider(String desc)throws Exception{
         View v=view(null,desc);check(v instanceof SeekBar,"Missing "+desc);
@@ -74,12 +74,15 @@ public final class LabInstrumentation extends Instrumentation {
         android.view.MotionEvent up=android.view.MotionEvent.obtain(t,t+80,android.view.MotionEvent.ACTION_UP,x,y,0);
         sendPointerSync(down);sendPointerSync(up);down.recycle();up.recycle();SystemClock.sleep(200);
     }
+    private void panel(String name)throws Exception{click("Tools");click(name);}
+    private void capture(String name)throws Exception{android.graphics.Bitmap b=getUiAutomation().takeScreenshot();if(b==null)throw new AssertionError("Screenshot unavailable: "+name);java.io.File dir=getTargetContext().getExternalFilesDir("ui-evidence");if(dir==null)throw new AssertionError("No evidence directory");dir.mkdirs();try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(dir,name+".png"))){check(b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"Capture failed");}finally{b.recycle();}}
     private void stage()throws Exception{click("Stage new run");waitFor("Run staged",()->view("STAGED",null)!=null,30000);}
     private void test()throws Exception{
         Intent i=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(i);waitFor("Model staged",()->view("STAGED",null)!=null,60000);
         Simulation s=(Simulation)field("sim");
-        check(s.error.get()==null,"Solver error");click("Experiment");click("Expand");
+        check(s.error.get()==null,"Solver error");
+        check(ui(()->((View)field("dock")).getHeight())<=ui(()->Math.round(60*activity.getResources().getDisplayMetrics().density)),"Default dock is taller than one row");capture("01-workbench");panel("Experiment");capture("02-split-editor");click("Expand");
         double before=ui(()->((double[])field("draft"))[0]);swipeSlider("Impact angle slider");
         double after=ui(()->((double[])field("draft"))[0]);check(Math.abs(after-before)>.1,"Slider didn't change draft");
         check(((double[])ui(()->field("applied")))[0]==45,"Draft changed active run");
@@ -107,19 +110,25 @@ public final class LabInstrumentation extends Instrumentation {
         click("Pause");waitFor("Paused",()->view("PAUSED",null)!=null,15000);SystemClock.sleep(600);
         float paused=s.latest.get()[2];SystemClock.sleep(700);check(s.latest.get()[2]==paused,"Pause advanced time");
         click("Step");waitFor("Step advances time",()->s.latest.get()[2]>paused,20000);
-        click("Display");click("Cinematic  ▾");dialog("Energy transfer");SpaceRenderer observed=(SpaceRenderer)field("renderer");check(!observed.cinematic&&observed.visual==1,"Color field not applied");click("Adaptive  ▾");dialog("Economy");check(observed.quality==2,"Quality not applied");swipeSlider("Bloom intensity");click("Wide");SpaceRenderer renderer=(SpaceRenderer)field("renderer");
+        panel("Display");click("Cinematic  ▾");dialog("Energy transfer");SpaceRenderer observed=(SpaceRenderer)field("renderer");check(!observed.cinematic&&observed.visual==1,"Color field not applied");click("Adaptive  ▾");dialog("Economy");check(observed.quality==2,"Quality not applied");swipeSlider("Bloom intensity");click("Wide");SpaceRenderer renderer=(SpaceRenderer)field("renderer");
         check(renderer.distance==22f&&!renderer.autoFrame,"Wide not applied");
         click("Fit bodies");check(renderer.autoFrame,"Fit not applied");click("Cutaway: off");check(renderer.cutaway,"Cutaway not applied");
         click("Follow: on");check(!renderer.follow,"Follow not applied");click("Close");
         click("Focus");check(ui(()->((View)field("dock")).getVisibility())==View.GONE,"Focus did not hide controls");
+        check(ui(()->((View)field("focusChrome")).isShown()),"Focus transport absent");capture("03-focus");
+        float focusBefore=s.latest.get()[2];click("Step");waitFor("Focus step advances",()->s.latest.get()[2]>focusBefore,20000);
+        View viewport=(View)field("surface");tap(viewport);waitFor("Focus tap hides chrome",()->ui(()->((View)field("focusChrome")).getVisibility())==View.GONE,5000);capture("04-focus-clean");
+        tap(viewport);waitFor("Focus tap restores chrome",()->ui(()->((View)field("focusChrome")).isShown()),5000);
+        click("4×");check(ui(()->((View)field("rateTray")).getParent())==field("focusChrome"),"Focus speed tray not in overlay");click("Max");check(Float.isInfinite(s.speed),"Focus speed not applied");click("Done");
+        click("Resume");waitFor("Focus resume",()->s.playing,10000);click("Pause");waitFor("Focus pause",()->!s.playing,10000);
         click("Exit focus");check(ui(()->((View)field("dock")).getVisibility())==View.VISIBLE,"Focus exit did not restore controls");
-        click("Data");check(view("Peak temperature",null)!=null,"Data not visible");click("Close");
-        click("Timeline");click("First");waitFor("First recorded frame",()->s.latest.get()[28]>.5f&&s.latest.get()[2]==0,30000);
+        panel("Data");check(view("Peak temperature",null)!=null,"Data not visible");click("Close");
+        panel("Timeline");click("First");waitFor("First recorded frame",()->s.latest.get()[28]>.5f&&s.latest.get()[2]==0,30000);
         click("Next");waitFor("Next recorded frame",()->s.latest.get()[14]>0,30000);click("Previous");waitFor("Previous recorded frame",()->s.latest.get()[14]==0,30000);click("Latest");waitFor("Latest recorded frame",()->s.latest.get()[2]>0,30000);click("Close");
-        click("Step");dialog("Continue");waitFor("Branch leaves replay",()->s.latest.get()[28]==0,30000);click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
+        float branchBefore=s.latest.get()[2];click("Step");dialog("Continue");waitFor("Branch leaves replay",()->{check(s.error.get()==null,"Branch solver error: "+s.error.get());return s.latest.get()[28]==0&&s.latest.get()[2]>branchBefore;},30000);click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
         check(s.error.get()==null,"Model failure: "+s.error.get());
         System.out.println("THEIA rates measured: 1x delta "+one+", 2x delta "+two);
-        Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus, data, replay, branch, reset\n");finish(Activity.RESULT_OK,result);
+        capture("05-reset");Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus touch reveal/hide, focus transport, data, replay, branch, reset\n");finish(Activity.RESULT_OK,result);
     }
-    @Override public void onStart(){try{test();}catch(Throwable t){Bundle b=new Bundle();b.putString("stream","THEIA_UI_FAIL: "+android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,b);}}
+    @Override public void onStart(){try{test();}catch(Throwable t){try{capture("failure");}catch(Throwable ignored){}Bundle b=new Bundle();b.putString("stream","THEIA_UI_FAIL: "+android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,b);}}
 }
