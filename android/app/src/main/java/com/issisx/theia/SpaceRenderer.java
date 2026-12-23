@@ -1,0 +1,92 @@
+package com.issisx.theia;
+
+import android.content.Context;
+import android.opengl.GLES30;
+import android.opengl.GLSurfaceView;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.HashMap;
+import java.util.Map;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+import static android.opengl.GLES30.*;
+
+/** Direct GLES 3 port of the upstream multi-pass renderer; the GLSL is byte-for-byte upstream. */
+final class SpaceRenderer implements GLSurfaceView.Renderer {
+    private final Context context; private final Simulation simulation;
+    volatile float yaw=-.46f,pitch=.42f,distance=5.8f,bloom=.40f;
+    volatile int visual=0; volatile boolean cutaway=false,follow=true;
+    volatile float fps=0; volatile String error=null, gpu="";
+    private int w,h,sw,sh,empty,fluidVao,fluidVbo,sparkVao,sparkVbo;
+    private Program backdrop,fluid,spark,extract,blur,composite;
+    private Target scene,a,b;
+    private float focusX,focusY,focusZ; private boolean first=true;
+    private float[] uploaded; private int count,sparkCount;
+    private final FloatBuffer fluidData=ByteBuffer.allocateDirect(4200*12*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private final FloatBuffer sparkData=ByteBuffer.allocateDirect(4400*5*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private long last=0;private float animation=0;
+    SpaceRenderer(Context c,Simulation s){context=c.getApplicationContext();simulation=s;}
+    @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
+        try{
+            error=null;gpu=glGetString(GL_RENDERER);uploaded=null;count=sparkCount=0;scene=a=b=null;
+            backdrop=program("FULLSCREEN_VERT","BACKDROP_FRAG");fluid=program("FLUID_VERT","FLUID_FRAG");spark=program("SPARK_VERT","SPARK_FRAG");extract=program("FULLSCREEN_VERT","BLOOM_EXTRACT_FRAG");blur=program("FULLSCREEN_VERT","BLUR_FRAG");composite=program("FULLSCREEN_VERT","COMPOSITE_FRAG");
+            int[] ids=new int[3];glGenVertexArrays(3,ids,0);empty=ids[0];fluidVao=ids[1];sparkVao=ids[2];
+            int[] vbos=new int[2];glGenBuffers(2,vbos,0);fluidVbo=vbos[0];sparkVbo=vbos[1];
+            glBindVertexArray(fluidVao);glBindBuffer(GL_ARRAY_BUFFER,fluidVbo);glBufferData(GL_ARRAY_BUFFER,4200*12*4,null,GL_DYNAMIC_DRAW);
+            attrib(0,3,48,0);attrib(1,4,48,12);attrib(2,4,48,28);attrib(3,1,48,44);
+            glBindVertexArray(sparkVao);glBindBuffer(GL_ARRAY_BUFFER,sparkVbo);glBufferData(GL_ARRAY_BUFFER,4400*5*4,null,GL_DYNAMIC_DRAW);attrib(0,3,20,0);attrib(1,2,20,12);glBindVertexArray(0);
+        }catch(Throwable e){fail(e);}
+    }
+    private void attrib(int index,int size,int stride,int offset){glEnableVertexAttribArray(index);glVertexAttribPointer(index,size,GL_FLOAT,false,stride,offset);}
+    @Override public void onSurfaceChanged(GL10 unused,int width,int height){
+        w=width;h=height; if(error!=null)return;
+        try{delete(scene);delete(a);delete(b);scene=a=b=null;
+            // Cap offscreen pixel count on the Fold; keep the display composite full size.
+            float scale=Math.min(1f,1600f/Math.max(w,h));sw=Math.max(1,Math.round(w*scale));sh=Math.max(1,Math.round(h*scale));
+            scene=target(sw,sh,true);a=target(Math.max(1,sw/2),Math.max(1,sh/2),false);b=target(a.w,a.h,false);
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+        }catch(Throwable e){fail(e);}
+    }
+    @Override public void onDrawFrame(GL10 unused){
+        if(error!=null||scene==null){glBindFramebuffer(GL_FRAMEBUFFER,0);glClearColor(.02f,.03f,.05f,1);glClear(GL_COLOR_BUFFER_BIT);return;}
+        long now=System.nanoTime();float dt=last==0?.016f:Math.min(.1f,(now-last)/1e9f);last=now;fps=fps==0?1/dt:.95f*fps+.05f/Math.max(.001f,dt);animation+=dt;
+        try{
+            float[] f=simulation.latest.get();if(f!=null&&f!=uploaded)upload(f);
+            if(f!=null&&(follow||first)){float fx=f[10]+(f[2]<.01f?.55f:0),fy=f[11]-(f[2]<.01f?.22f:0),fz=f[12];float alpha=first?1:Math.min(1,dt*7);focusX+=(fx-focusX)*alpha;focusY+=(fy-focusY)*alpha;focusZ+=(fz-focusZ)*alpha;first=false;}
+            float dpr=Math.max(1f,context.getResources().getDisplayMetrics().density*(float)sw/w),vw=sw/dpr,vh=sh/dpr;
+            float effectiveBloom=Math.max(0,Math.min(1,bloom));
+            bind(scene);glDepthMask(true);glClearColor(.009f,.014f,.026f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glDisable(GL_DEPTH_TEST);glDepthMask(false);glDisable(GL_BLEND);
+            glBindVertexArray(empty);backdrop.use();backdrop.f("uViewport",vw,vh);backdrop.f("uCamAngles",yaw,pitch);backdrop.f("uTime",animation);quad();
+            if(f!=null&&count>0){
+                fluid.use();glBindVertexArray(fluidVao);camera(fluid,vw,vh);fluid.f("uDpr",dpr);fluid.f("uVisMode",visual);fluid.f("uGlowEnabled",effectiveBloom>0?1:0);fluid.f("uBloomIntensity",effectiveBloom);fluid.f("uCutaway",cutaway?1:0);fluid.f("uIsStaged",f[2]<.05f?1:0);fluid.f("uSoftware",0);fluid.f("uEarthBody",f[20],f[21],f[22],f[23]);fluid.f("uTheiaBody",f[24],f[25],f[26],f[27]);
+                glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(true);glDisable(GL_BLEND);fluid.f("uPass",0);glDrawArrays(GL_POINTS,0,count);
+                if(effectiveBloom>.02f){glDepthMask(false);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);fluid.f("uPass",1);glDrawArrays(GL_POINTS,0,count);}
+                if(sparkCount>0){glEnable(GL_DEPTH_TEST);glDepthMask(false);glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);spark.use();camera(spark,vw,vh);glBindVertexArray(sparkVao);glDrawArrays(GL_LINES,0,sparkCount);}
+            }
+            glDisable(GL_DEPTH_TEST);glDepthMask(false);glDisable(GL_BLEND);glBindVertexArray(empty);
+            bind(a);extract.use();texture(0,scene.tex);extract.i("uScene",0);quad();
+            if(effectiveBloom>.01f){blur.use();blur.i("uTex",0);for(int i=0;i<2;i++){bind(b);texture(0,a.tex);blur.f("uDir",1f/a.w,0);quad();bind(a);texture(0,b.tex);blur.f("uDir",0,1f/a.h);quad();}}
+            glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,w,h);composite.use();texture(0,scene.tex);composite.i("uScene",0);texture(1,a.tex);composite.i("uBloom",1);composite.f("uBloomStrength",effectiveBloom*.48f);quad();glBindVertexArray(0);
+        }catch(Throwable e){fail(e);}
+    }
+    private void camera(Program p,float vw,float vh){p.f("uIs3D",1);p.f("uViewport",vw,vh);p.f("uCam2D",0,0,52);p.f("uFocus3D",focusX,focusY,focusZ);p.f("uTrig",(float)Math.cos(yaw),(float)Math.sin(yaw),(float)Math.cos(pitch),(float)Math.sin(pitch));p.f("uPersp",distance,Math.min(vw,vh)*1.24f);}
+    private void upload(float[] f){count=(int)f[0];sparkCount=(int)f[1];fluidData.clear();fluidData.put(f,32,count*12).flip();glBindBuffer(GL_ARRAY_BUFFER,fluidVbo);glBufferSubData(GL_ARRAY_BUFFER,0,count*48,fluidData);sparkData.clear();sparkData.put(f,32+count*12,sparkCount*5).flip();glBindBuffer(GL_ARRAY_BUFFER,sparkVbo);glBufferSubData(GL_ARRAY_BUFFER,0,sparkCount*20,sparkData);uploaded=f;}
+    private void quad(){glDrawArrays(GL_TRIANGLES,0,3);}
+    private void texture(int slot,int id){glActiveTexture(GL_TEXTURE0+slot);glBindTexture(GL_TEXTURE_2D,id);}
+    private void bind(Target t){glBindFramebuffer(GL_FRAMEBUFFER,t.fbo);glViewport(0,0,t.w,t.h);}
+    private static final class Target{int fbo,tex,depth,w,h;}
+    private Target target(int width,int height,boolean depth){
+        Target t=new Target();t.w=width;t.h=height;int[] id=new int[1];glGenFramebuffers(1,id,0);t.fbo=id[0];glBindFramebuffer(GL_FRAMEBUFFER,t.fbo);glGenTextures(1,id,0);t.tex=id[0];glBindTexture(GL_TEXTURE_2D,t.tex);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_HALF_FLOAT,null);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t.tex,0);
+        if(depth){glGenRenderbuffers(1,id,0);t.depth=id[0];glBindRenderbuffer(GL_RENDERBUFFER,t.depth);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,width,height);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,t.depth);}
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,null);if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){delete(t);throw new IllegalStateException("Framebuffer unsupported");}}
+        return t;
+    }
+    private void delete(Target t){if(t==null)return;glDeleteFramebuffers(1,new int[]{t.fbo},0);glDeleteTextures(1,new int[]{t.tex},0);if(t.depth!=0)glDeleteRenderbuffers(1,new int[]{t.depth},0);}
+    private Program program(String vert,String frag)throws Exception{return new Program(Simulation.asset(context,"shaders/"+vert+".glsl"),Simulation.asset(context,"shaders/"+frag+".glsl"));}
+    private static int shader(int type,String src){int id=glCreateShader(type);glShaderSource(id,src);glCompileShader(id);int[] ok=new int[1];glGetShaderiv(id,GL_COMPILE_STATUS,ok,0);if(ok[0]==0){String log=glGetShaderInfoLog(id);glDeleteShader(id);throw new IllegalStateException(log);}return id;}
+    private static final class Program{final int id;final Map<String,Integer> locations=new HashMap<>();Program(String v,String f){int vs=shader(GL_VERTEX_SHADER,v),fs=shader(GL_FRAGMENT_SHADER,f);id=glCreateProgram();glAttachShader(id,vs);glAttachShader(id,fs);glLinkProgram(id);glDeleteShader(vs);glDeleteShader(fs);int[] ok=new int[1];glGetProgramiv(id,GL_LINK_STATUS,ok,0);if(ok[0]==0)throw new IllegalStateException(glGetProgramInfoLog(id));}void use(){glUseProgram(id);}int loc(String name){Integer n=locations.get(name);if(n==null){n=glGetUniformLocation(id,name);locations.put(name,n);}return n;}void i(String n,int x){glUniform1i(loc(n),x);}void f(String n,float x){glUniform1f(loc(n),x);}void f(String n,float x,float y){glUniform2f(loc(n),x,y);}void f(String n,float x,float y,float z){glUniform3f(loc(n),x,y,z);}void f(String n,float x,float y,float z,float w){glUniform4f(loc(n),x,y,z,w);}}
+    private void fail(Throwable e){error=e.getClass().getSimpleName()+": "+e.getMessage();android.util.Log.e("Theia","Renderer failure",e);}
+}
