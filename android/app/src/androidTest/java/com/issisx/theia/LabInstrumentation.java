@@ -43,7 +43,7 @@ public final class LabInstrumentation extends Instrumentation {
     }
     private View view(String text,String desc)throws Exception{return ui(()->search(activity.getWindow().getDecorView(),text,desc));}
     private void click(String text)throws Exception{
-        waitFor("Missing "+text,()->view(text,null)!=null,15000);
+        waitFor("Missing or disabled "+text,()->ui(()->{View v=search(activity.getWindow().getDecorView(),text,null);return v!=null&&v.isEnabled();}),15000);
         ui(()->{View v=search(activity.getWindow().getDecorView(),text,null);check(v!=null&&v.isEnabled()&&v.performClick(),"Cannot click "+text);return null;});
         SystemClock.sleep(200);
     }
@@ -64,11 +64,17 @@ public final class LabInstrumentation extends Instrumentation {
             }return null;});target.set(v);return v!=null;
         },15000);View chosen=target.get();boolean handled=ui(()->{View v=chosen;while(v.getParent() instanceof View){View parent=(View)v.getParent();if(parent instanceof android.widget.ListView){android.widget.ListView list=(android.widget.ListView)parent;int position=list.getPositionForView(v);if(position>=0)return list.performItemClick(v,position,list.getItemIdAtPosition(position));}v=parent;}return false;});if(!handled){if(chosen instanceof android.widget.Button){check(ui(chosen::performClick),"Dialog button did not dispatch: "+text);}else tap(chosen);}SystemClock.sleep(300);
     }
+    private Rect screenRect(View v)throws Exception{
+        return ui(()->{Rect r=new Rect();check(v.getLocalVisibleRect(r),"Control clipped: "+v);int[] xy=new int[2];v.getLocationOnScreen(xy);r.offset(xy[0],xy[1]);return r;});
+    }
+    private void awaitAppFocus()throws Exception{
+        waitFor("App window did not regain focus",()->ui(activity::hasWindowFocus),15000);
+    }
     private void swipeSlider(String desc)throws Exception{
         View v=view(null,desc);check(v instanceof SeekBar,"Missing "+desc);
         ui(()->{v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()),true);return null;});
         SystemClock.sleep(300);
-        Rect r=ui(()->{Rect x=new Rect();check(v.getGlobalVisibleRect(x),"Slider clipped");return x;});
+        awaitAppFocus();Rect r=screenRect(v);
         float x=r.left+r.width()*.72f,y=r.exactCenterY();long t=SystemClock.uptimeMillis();
         android.view.MotionEvent down=android.view.MotionEvent.obtain(t,t,android.view.MotionEvent.ACTION_DOWN,x,y,0);
         android.view.MotionEvent up=android.view.MotionEvent.obtain(t,t+80,android.view.MotionEvent.ACTION_UP,x,y,0);
@@ -79,7 +85,7 @@ public final class LabInstrumentation extends Instrumentation {
     private void stage()throws Exception{click("Stage new run");waitFor("Run staged",()->view("STAGED",null)!=null,30000);}
     private void test()throws Exception{
         Intent i=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        activity=(MainActivity)startActivitySync(i);waitFor("Model staged",()->view("STAGED",null)!=null,60000);
+        activity=(MainActivity)startActivitySync(i);waitFor("Model staged",()->view("STAGED",null)!=null,60000);awaitAppFocus();
         Simulation s=(Simulation)field("sim");
         check(s.error.get()==null,"Solver error");
         check(ui(()->((View)field("dock")).getHeight())<=ui(()->Math.round(60*activity.getResources().getDisplayMetrics().density)),"Default dock is taller than one row");capture("01-workbench");panel("Experiment");capture("02-split-editor");click("Expand");
@@ -91,7 +97,7 @@ public final class LabInstrumentation extends Instrumentation {
         View particles=view(null,"Particle count slider");check(particles!=null,"Particle slider absent");
         ui(()->{particles.requestRectangleOnScreen(new Rect(0,0,particles.getWidth(),particles.getHeight()),true);return null;});
         SystemClock.sleep(200);
-        Rect r=ui(()->{Rect x=new Rect();check(particles.getGlobalVisibleRect(x),"Particle slider clipped");return x;});
+        awaitAppFocus();Rect r=screenRect(particles);
         long t=SystemClock.uptimeMillis();float x=r.left+24,y=r.exactCenterY();
         android.view.MotionEvent d=android.view.MotionEvent.obtain(t,t,0,x,y,0),u=android.view.MotionEvent.obtain(t,t+80,1,x,y,0);
         sendPointerSync(d);sendPointerSync(u);d.recycle();u.recycle();SystemClock.sleep(300);

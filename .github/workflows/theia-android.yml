@@ -50,8 +50,9 @@ jobs:
       - name: Exercise installed Android UI and real simulation pacing
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          target: google_apis
+          # AOSP image: no unrelated Google Pixel Launcher boot ANR dialogs.
+          api-level: 34
+          target: default
           arch: x86_64
           profile: 'pixel_6'
           cores: 4
@@ -61,6 +62,8 @@ jobs:
           working-directory: android
           script: |
             mkdir -p ui-results
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
             adb shell wm size 1200x1400
             adb shell wm density 320
             adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
