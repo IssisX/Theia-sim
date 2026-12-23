@@ -1,34 +1,63 @@
 package com.issisx.theia;
 public final class FrameSmootherTest {
     static void check(boolean b,String m){if(!b)throw new AssertionError(m);}
-    static void near(float a,float b){check(Math.abs(a-b)<.0001f,a+" != "+b);}
-    static float[] frame(float t,float x,int phase,int n,int spark){
-        float[] f=new float[32+n*12+spark*5];f[0]=n;f[1]=spark;f[2]=t;f[3]=t*2;f[10]=x;f[20]=x;f[23]=1;
-        for(int i=0;i<n;i++){int o=32+i*12;f[o]=x+i;f[o+3]=1000+x;f[o+6]=1;f[o+7]=phase;f[o+11]=i;}
-        return f;
+    static void near(float a,float b,float eps,String m){check(Math.abs(a-b)<=eps,m+": "+a+" != "+b);}
+    static FrameSmoother.Frame frame(int step,long epoch,int particles,boolean replay){
+        float[] a=new float[32+particles*12+(step%2)*10];
+        a[0]=particles;a[1]=(step%2)*2;a[2]=step*.036f;a[3]=step*.1f;
+        a[10]=step;a[20]=step;a[23]=1;a[28]=replay?1:0;
+        for(int i=0;i<particles;i++){int o=32+i*12;a[o]=step+i;a[o+3]=1000+step;a[o+6]=1;a[o+7]=step%3;a[o+11]=i;}
+        return new FrameSmoother.Frame(a,epoch);
     }
-    static FrameSmoother.Frame f(float[] data,long stamp,long epoch,long period){return new FrameSmoother.Frame(data,stamp,epoch,period);}
     static float pose(FrameSmoother s){return FrameSmoother.mix(s.from.data[32],s.to.data[32],s.alpha);}
-    public static void main(String[] args){
-        FrameSmoother s=new FrameSmoother();long t=1_000_000_000L,p=400_000_000L;
-        float[] a=frame(0,0,0,2,0),b=frame(1,4,1,2,2),c=frame(2,8,2,2,0);
-        FrameSmoother.Frame a0=f(a,t,1,0),b1=f(b,t+p,1,p),c2=f(c,t+p+p/2,1,p);
-        check(s.sample(a0,t,false)==a,"paused exact");
-        s.sample(b1,t+p,true);near(pose(s),0);
-        for(int i=1;i<12;i++){
-            float[] x=s.sample(b1,t+p+i*16_000_000L,true);
-            check(pose(s)>0&&pose(s)<4,"intermediate GPU position");near(x[10],pose(s));
-        }
-        s.sample(c2,t+p+p/2,true);near(pose(s),2);check(s.to==b1,"early update waits without jumping");
-        check(s.sparkFrame()==b,"exact spark set, no mismatched IDs");
-        s.sample(c2,t+2*p,true);near(pose(s),4);check(s.from==b1&&s.to==c2,"next segment starts at solved endpoint");
-        s.sample(c2,t+2*p+100_000_000L,true);check(pose(s)>4&&pose(s)<8,"continuous next segment");
-        check(s.sample(c2,t+4*p,true)==c,"settles at exact real endpoint");
-        check(s.sample(c2,t+5*p,true)==c,"no extrapolation");
-        check(s.sample(b1,t+6*p,false)==b,"seek exact while paused");
-        FrameSmoother.Frame reset=f(a,t+7*p,2,0);check(s.sample(reset,t+7*p,true)==a,"no interpolation across epoch");
-        FrameSmoother.Frame changed=f(frame(3,9,1,3,0),t+8*p,2,p);check(s.sample(changed,t+8*p,true)==changed.data,"no interpolation across particle count");
-        near(a[32],0);near(b[32],4);near(c[32],8);
-        System.out.println("PASS FrameSmoother: 60Hz intermediate GPU poses, continuous segments, exact pause/seek/reset, discrete spark sets, immutable solver frames, no extrapolation");
+    static void exactAndDiscontinuities(){
+        FrameSmoother s=new FrameSmoother();FrameSmoother.Buffer b=new FrameSmoother.Buffer();long now=1_000_000_000L;
+        FrameSmoother.Frame zero=frame(0,1,2,false);b.publish(zero,false);
+        check(s.sample(b,now,false,4)==zero.data,"paused exact");
+        FrameSmoother.Frame one=frame(1,1,2,false),two=frame(2,1,2,false),three=frame(3,1,2,false);
+        b.publish(one,true);b.publish(two,true);
+        check(s.sample(b,now+100_000_000,true,4)==zero.data&&s.buffering,"wait for real lookahead");
+        b.publish(three,true);now+=200_000_000;
+        s.sample(b,now,true,4);near(pose(s),0,1e-6f,"startup anchor");
+        float[] header=s.sample(b,now+125_000_000,true,4);near(pose(s),.5f,1e-5f,"middle of actual state segment");near(header[10],pose(s),1e-6f,"camera header follows interpolated pose");
+        check(s.sparkFrame()==one.data,"spark set exact, no mismatched slots");
+        s.sample(b,now+250_000_000,true,4);near(pose(s),1,1e-5f,"consecutive boundary");check(s.from==one&&s.to==two,"next consecutive real endpoint");
+        check(s.sample(b,now+300_000_000,false,4)==three.data&&b.depth()==0,"pause exact latest, discard only presentation queue");
+        FrameSmoother.Frame seek=frame(1,2,2,true);b.publish(seek,false);check(s.sample(b,now+400_000_000,false,4)==seek.data,"seek exact");
+        FrameSmoother.Frame reset=frame(0,3,3,false);b.publish(reset,false);check(s.sample(b,now+500_000_000,true,4)==reset.data,"no interpolation across reset/count change");
+        near(one.data[32],1,0,"immutable one");near(two.data[32],2,0,"immutable two");
     }
+    // Irregular real-state deliveries with 60/120Hz display sampling. Includes
+    // a repeated 3.3x compute-time spike, and a prolonged worker outage.
+    static void jitter(int hz,float selected){
+        FrameSmoother s=new FrameSmoother();FrameSmoother.Buffer b=new FrameSmoother.Buffer();long t0=1_000_000_000L;
+        b.publish(frame(0,1,2,false),false);s.sample(b,t0,false,selected);
+        double[] costs={.035,.062,.045,.165,.025,.050,.043,.090,.030,.080};
+        double complete=costs[0];int step=0,moving=0,held=0;boolean started=false;float prev=0;double minDelta=99,maxDelta=0;
+        int measured=0;
+        for(int i=0;i<15*hz;i++){
+            double t=i/(double)hz;
+            if(t>=complete&&b.hasRoom()){
+                step++;b.publish(frame(step,1,2,false),true);complete=t+costs[step%costs.length];
+            }
+            float[] h=s.sample(b,t0+Math.round(t*1e9),true,selected);
+            float pos=pose(s);check(pos>=prev-1e-5f,"monotonic rendered position");check(pos<=step+1e-5f,"never predicts beyond solved state");
+            check(b.depth()<=FrameSmoother.MAX_PENDING,"bounded queue");near(h[10],pos,2e-4f,"header and particle clocks agree");
+            if(started&&t>1){float delta=pos-prev;if(delta>1e-6f){moving++;minDelta=Math.min(minDelta,delta);maxDelta=Math.max(maxDelta,delta);}else held++;measured++;}
+            started|=s.animating;prev=pos;
+        }
+        check(s.underruns==0,"ordinary jitter exhausted lookahead at "+selected+" steps/s");
+        check(moving>measured*.98,"regular motion: "+moving+" moving, "+held+" held");
+        check(maxDelta<=selected/hz*1.03+1e-5,"no catch-up jumps");
+        check(prev>selected*13,"selected visual rate progresses: "+prev);
+        // Explicit producer starvation: hold a real endpoint and report it;
+        // never invent frames or jump to an unsolved pose.
+        for(int i=15*hz;i<20*hz;i++){
+            s.sample(b,t0+Math.round(i/(double)hz*1e9),true,selected);
+            check(pose(s)<=step+1e-5f,"no extrapolation on outage");
+        }
+        near(pose(s),step,1e-5f,"outage ends at computed endpoint");check(s.buffering&&s.underruns==1,"outage visible and counted once");
+        System.out.printf(java.util.Locale.US,"PASS %d Hz, %.1f steps/s: %d moving, %d held after warmup; per-refresh displacement %.4f..%.4f; starvation bounded%n",hz,selected,moving,held,minDelta,maxDelta);
+    }
+    public static void main(String[] args){exactAndDiscontinuities();for(int hz:new int[]{60,120})for(float rate:new float[]{2f,4f,8f})jitter(hz,rate);System.out.println("PASS FrameSmoother: real lookahead, no ordinary jitter stalls, consecutive endpoints, exact pause/seek/reset and no extrapolation");}
 }

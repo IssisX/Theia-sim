@@ -9,9 +9,10 @@ final class PlaybackClock {
     private float request=Float.NaN;
     volatile float capacity, reference, actualSteps;
     static final float HEADROOM=2f;
-    boolean due(long now,float rate){
+    boolean due(long now,float rate){return due(now,rate,false);}
+    boolean due(long now,float rate,boolean prefetch){
         if(rate!=request){request=rate;windowStart=0;intervals=0;actualSteps=0;}
-        if(reference>0 && lastStart!=0 && Float.isFinite(rate) && now-lastStart < 1e9/(reference*rate))return false;
+        if(!prefetch&&reference>0&&lastStart!=0&&Float.isFinite(rate)&&now-lastStart<1e9/(reference*rate))return false;
         lastStart=now;return true;
     }
     void completed(long start,long end){
@@ -30,6 +31,7 @@ final class PlaybackClock {
         }
     }
     float achieved(){return reference>0?actualSteps/reference:0;}
+    float presentationRate(float rate){float available=capacity,base=reference;if(available<=0||base<=0)return 0;return Float.isInfinite(rate)?available:Math.min(available,base*rate);}
     void pause(){lastStart=windowStart=0;intervals=0;actualSteps=0;request=Float.NaN;}
     void reset(){pause();capacity=reference=0;warmup=0;}
 }

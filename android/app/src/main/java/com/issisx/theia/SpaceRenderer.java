@@ -20,21 +20,27 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
     private int w,h,sw,sh,empty,fluidVao,fluidVbo,fluidFromVbo,sparkVao,sparkVbo;
     private Program backdrop,fluid,spark,extract,blur,composite;
     private Target scene,a,b,c,d;
-    private int currentCap=-1,autoCap=1440;private long sampleStart=0;private int sampleFrames=0;
+    private int currentCap=-1,autoCap=1440;private long sampleStart=0;private int sampleFrames=0,stableWindows=0;
     private float impactX,impactY,impactZ,impactStrength;
     private float focusX,focusY,focusZ; private boolean first=true;
     private float[] uploadedTo,uploadedFrom,uploadedSparks; private int count,sparkCount;
     private final FrameSmoother smoother=new FrameSmoother();
     private final float[] lightFrom=new float[4],lightTo=new float[4];
     volatile long interpolatedFrames;
-    volatile float displayedTime;
+    volatile float displayedTime,displayedHours,presentedSteps,heldPercent;
+    volatile boolean buffering;
+    volatile int bufferedFrames;
+    volatile long presentationUnderruns;
+    private long visualWindowStart,visualEpoch=Long.MIN_VALUE;
+    private float visualWindowTime,previousVisualTime;
+    private int visualSamples,visualHeld;
     private final FloatBuffer fluidData=ByteBuffer.allocateDirect(4200*12*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     private final FloatBuffer sparkData=ByteBuffer.allocateDirect(4400*5*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     private long last=0;private float animation=0;
     SpaceRenderer(Context c,Simulation s){context=c.getApplicationContext();simulation=s;}
     @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
         try{
-            error=null;gpu=glGetString(GL_RENDERER);uploadedTo=uploadedFrom=uploadedSparks=null;count=sparkCount=0;scene=a=b=c=d=null;currentCap=-1;last=sampleStart=0;sampleFrames=0;
+            error=null;gpu=glGetString(GL_RENDERER);uploadedTo=uploadedFrom=uploadedSparks=null;count=sparkCount=0;scene=a=b=c=d=null;currentCap=-1;last=sampleStart=visualWindowStart=0;sampleFrames=stableWindows=0;
             backdrop=program("FULLSCREEN_VERT","BACKDROP_FRAG");fluid=program("FLUID_VERT","FLUID_FRAG");spark=program("SPARK_VERT","SPARK_FRAG");extract=program("FULLSCREEN_VERT","BLOOM_EXTRACT_FRAG");blur=program("FULLSCREEN_VERT","BLUR_FRAG");composite=program("FULLSCREEN_VERT","COMPOSITE_FRAG");
             int[] ids=new int[3];glGenVertexArrays(3,ids,0);empty=ids[0];fluidVao=ids[1];sparkVao=ids[2];
             int[] vbos=new int[3];glGenBuffers(3,vbos,0);fluidVbo=vbos[0];sparkVbo=vbos[1];fluidFromVbo=vbos[2];
@@ -64,7 +70,7 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
         sampleFrames++;float elapsed=(now-sampleStart)/1e9f;
         if(elapsed<2f)return;
         float measured=sampleFrames/elapsed;fps=measured;
-        if(quality==0){if(measured<48f&&Math.max(sw,sh)>960)autoCap=Math.max(960,Math.round(Math.max(sw,sh)*.84f));else if(measured>57f&&autoCap<2160&&Math.max(sw,sh)<Math.max(w,h))autoCap=Math.min(2160,autoCap+120);}
+        if(quality==0){if(measured<48f){stableWindows=0;if(Math.max(sw,sh)>720)autoCap=Math.max(720,Math.round(Math.max(sw,sh)*.84f));}else if(measured>65f){if(++stableWindows>=3&&autoCap<2160&&Math.max(sw,sh)<Math.max(w,h)){autoCap=Math.min(2160,autoCap+120);stableWindows=0;}}else stableWindows=0;}
         sampleStart=now;sampleFrames=0;
     }
     private void track(float[] f,float dt){
@@ -77,10 +83,11 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 unused){
         if(error!=null||scene==null){glBindFramebuffer(GL_FRAMEBUFFER,0);glClearColor(.02f,.03f,.05f,1);glClear(GL_COLOR_BUFFER_BIT);return;}
-        long now=System.nanoTime();float dt=last==0?.016f:Math.min(.1f,(now-last)/1e9f);if(last!=0&&now-last>500_000_000L){sampleStart=0;sampleFrames=0;}last=now;timing(now);animation+=dt;
+        long now=System.nanoTime();float dt=last==0?.016f:Math.min(.1f,(now-last)/1e9f);last=now;timing(now);animation+=dt;
         try{
             if(currentCap!=cap())resizeTargets(cap());
-            float[] f=smoother.sample(simulation.renderFrame.get(),now,simulation.isPlaying()&&!simulation.suspended);
+            boolean live=simulation.isPlaying()&&!simulation.suspended&&simulation.viewportVisible;
+            float[] f=smoother.sample(simulation.renderBuffer,now,live,simulation.clock.presentationRate(simulation.speed));
             if(f!=null){uploadPair(smoother.from.data,smoother.to.data);uploadSparks(smoother.sparkFrame());blendImpact(smoother.alpha);}
             track(f,dt);
             float dpr=Math.max(1f,context.getResources().getDisplayMetrics().density*(float)sw/w),vw=sw/dpr,vh=sh/dpr;
@@ -100,13 +107,29 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
             }else{bind(a);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);}
             if(!cine||effectiveBloom<=.01f){bind(d);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);}
             glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,w,h);composite.use();texture(0,scene.tex);composite.i("uScene",0);texture(1,a.tex);composite.i("uBloom",1);texture(2,d.tex);composite.i("uWideBloom",2);composite.f("uCinema",cine?1:0);composite.f("uPixel",1f/sw,1f/sh);composite.f("uBloomStrength",effectiveBloom*(cine?.78f:.48f));quad();glBindVertexArray(0);
-            if(f!=null){displayedTime=f[2];if(smoother.animating&&smoother.alpha>0&&smoother.alpha<1&&count>0)interpolatedFrames++;}
+            if(f!=null){displayedTime=f[2];displayedHours=f[3];buffering=smoother.buffering;bufferedFrames=simulation.renderBuffer.depth();presentationUnderruns=smoother.underruns;
+                if(smoother.animating&&smoother.alpha>0&&smoother.alpha<1&&count>0)interpolatedFrames++;
+                observePresentation(now,live,f[2]);}
         }catch(Throwable e){fail(e);}
+    }
+    private void observePresentation(long now,boolean live,float t){
+        long epoch=smoother.to.epoch;
+        if(!live||visualEpoch!=epoch||visualWindowStart==0||t<previousVisualTime){
+            visualEpoch=epoch;visualWindowStart=now;visualWindowTime=previousVisualTime=t;visualSamples=visualHeld=0;presentedSteps=heldPercent=0;return;
+        }
+        if(!smoother.buffering||visualSamples>0){visualSamples++;if(t==previousVisualTime)visualHeld++;}
+        previousVisualTime=t;
+        long elapsed=now-visualWindowStart;
+        if(elapsed>=2_000_000_000L){presentedSteps=(float)((t-visualWindowTime)/.036/(elapsed/1e9));heldPercent=visualSamples==0?0:100f*visualHeld/visualSamples;
+            visualWindowStart=now;visualWindowTime=t;visualSamples=visualHeld=0;}
     }
     private void camera(Program p,float vw,float vh){p.f("uIs3D",1);p.f("uViewport",vw,vh);p.f("uCam2D",0,0,52);p.f("uFocus3D",focusX,focusY,focusZ);p.f("uTrig",(float)Math.cos(yaw),(float)Math.sin(yaw),(float)Math.cos(pitch),(float)Math.sin(pitch));p.f("uPersp",distance,Math.min(vw,vh)*1.24f);}
     private void uploadFluid(int buffer,float[] f){
         fluidData.clear();fluidData.put(f,32,(int)f[0]*12).flip();
-        glBindBuffer(GL_ARRAY_BUFFER,buffer);glBufferSubData(GL_ARRAY_BUFFER,0,(int)f[0]*48,fluidData);
+        glBindBuffer(GL_ARRAY_BUFFER,buffer);
+        // Orphan the previous backing store instead of waiting for an in-flight draw.
+        glBufferData(GL_ARRAY_BUFFER,4200*12*4,null,GL_STREAM_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER,0,(int)f[0]*48,fluidData);
     }
     private void uploadPair(float[] from,float[] to){
         count=(int)to[0];

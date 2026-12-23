@@ -1,4 +1,4 @@
-# THEIA Lab · Android v0.5.2
+# THEIA Lab · Android v0.6.0
 
 A native scientific workbench for the Galaxy Z Fold6. This release adds GPU interpolation between computed particle states, smoother camera tracking, earlier adaptive render scaling, and a reuse optimization for the identical gravity potential calculation. Original SPH/Barnes–Hut equations and fixed integration timestep remain unchanged. Render interpolation is visual only; live data and paused/replay states stay exact. It has a separate debug application ID (`com.issisx.theia.lab4`) so the two previous versions need not be uninstalled.
 
@@ -18,3 +18,7 @@ Use SDK 35, JDK 17, Gradle 8.11.1 and Node 22+. Run `gradle :app:assembleDebug` 
 ## Limits
 
 CPU physics and native GLES 3.0 remain as in v0.2.0. This release makes no Vulkan, GPU-compute or astrophysical validation claims. It exposes existing model parameters, not new physics. Earlier APKs and the upstream web application are preserved.
+
+
+## Buffered visual playback (v0.6.0)
+The worker pre-solves a bounded cushion of consecutive fixed-step states (up to four queued). The GL presentation clock consumes them continuously at the selected capacity-limited rate, retains elapsed time across state boundaries, and eases down before exhausting the cushion. No extrapolation or change to the solver, replay recorder, or fixed integration timestep. Initial buffering delays motion briefly. During live playback the header reports displayed time; Data also reports the exact latest solved time, buffer depth and measured presentation underruns. Pause, single-step, reset and replay show exact computed states. The renderer may lag behind computed state by the small cushion; pausing snaps to the latest solved state. When the viewport is hidden, the solver continues with its original pacing. The disposable AOSP test device disables only the proven-crashing Launcher3 package; actual app touch, renderer and replay assertions remain enabled.

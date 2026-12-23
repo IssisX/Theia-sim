@@ -103,17 +103,23 @@ public final class LabInstrumentation extends Instrumentation {
         sendPointerSync(d);sendPointerSync(u);d.recycle();u.recycle();SystemClock.sleep(300);
         check(ui(()->((double[])field("draft"))[3])<=1200,"Particle slider did not reduce count");
         stage();click("Launch");waitFor("Rate calibration",()->s.clock.reference>0,90000);
-        SpaceRenderer visual=(SpaceRenderer)field("renderer");long visualStart=visual.interpolatedFrames;
-        float first=s.latest.get()[2];SystemClock.sleep(7000);float one=s.latest.get()[2]-first;check(one>0,"1x time didn't advance");
+        SpaceRenderer visual=(SpaceRenderer)field("renderer");
+        waitFor("Buffered real presentation starts",()->visual.displayedTime>0&&!visual.buffering,90000);
+        long visualStart=visual.interpolatedFrames,underruns=visual.presentationUnderruns;
+        long window=Math.max(7000,Math.min(30000,(long)(6000/Math.max(.1f,s.clock.reference))));
+        float solvedBefore=s.latest.get()[2],first=visual.displayedTime;SystemClock.sleep(window);float one=visual.displayedTime-first;
+        check(one>0&&s.latest.get()[2]>solvedBefore,"1x solved and displayed time must advance");
         check(visual.interpolatedFrames>visualStart,"No rendered intermediate frames during actual playback");
         check(visual.displayedTime<=s.latest.get()[2]+.0001f,"Render extrapolated beyond computed state");
-        android.util.Log.i("TheiaTest","SMOOTH_RENDER_PASS intermediate frames "+(visual.interpolatedFrames-visualStart)+" at 1x");
+        check(visual.presentationUnderruns==underruns&&visual.heldPercent<10,"1x presentation starved: "+visual.presentationUnderruns+" underruns, "+visual.heldPercent+"% held");
+        android.util.Log.i("TheiaTest","SMOOTH_RENDER_PASS intermediate frames "+(visual.interpolatedFrames-visualStart)+" at 1x, held "+visual.heldPercent+"%, queue "+visual.bufferedFrames);
         click("1×");click("+");check(s.speed==1.5f,"1.5x selection failed");click("+");waitFor("2x selected",()->s.speed==2f,5000);click("Done");
-        SystemClock.sleep(1000);first=s.latest.get()[2];SystemClock.sleep(7000);float two=s.latest.get()[2]-first;
-        check(two>one*1.25f,"2x failed to increase actual simulation time: "+one+" vs "+two);
+        SystemClock.sleep(1500);first=visual.displayedTime;solvedBefore=s.latest.get()[2];SystemClock.sleep(window);float two=visual.displayedTime-first;
+        check(s.latest.get()[2]>solvedBefore,"2x solver not advancing");
+        check(two>one*1.25f,"2x failed to increase displayed simulation time: "+one+" vs "+two);
         android.util.Log.i("TheiaTest","PLAYBACK_RATE_PASS real 1x/2x simulation deltas "+one+"/"+two);
         click("2×");click("+");check(s.speed==2.5f,"2.5x selection failed");click("Max");check(Float.isInfinite(s.speed),"Max failed");click("−");check(s.speed==4f,"Max to 4x failed");click("Done");
-        click("Pause");waitFor("Paused",()->view("PAUSED",null)!=null,15000);SystemClock.sleep(600);
+        click("Pause");waitFor("Paused",()->!s.isBusy()&&view("PAUSED",null)!=null,30000);SystemClock.sleep(600);
         float paused=s.latest.get()[2];SystemClock.sleep(700);check(s.latest.get()[2]==paused,"Pause advanced time");
         click("Step");waitFor("Step advances time",()->s.latest.get()[2]>paused,20000);
         panel("Display");click("Cinematic  ▾");dialog("Energy transfer");SpaceRenderer observed=(SpaceRenderer)field("renderer");check(!observed.cinematic&&observed.visual==1,"Color field not applied");click("Adaptive  ▾");dialog("Economy");check(observed.quality==2,"Quality not applied");swipeSlider("Bloom intensity");click("Wide");SpaceRenderer renderer=(SpaceRenderer)field("renderer");
@@ -157,7 +163,7 @@ public final class LabInstrumentation extends Instrumentation {
         float branchBefore=s.latest.get()[2];click("Step");dialog("Continue");waitFor("Branch leaves replay",()->{check(s.error.get()==null,"Branch solver error: "+s.error.get());return !s.isBusy()&&s.latest.get()[28]==0&&s.latest.get()[2]>branchBefore;},30000);click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
         check(s.error.get()==null,"Model failure: "+s.error.get());
         System.out.println("THEIA rates measured: 1x delta "+one+", 2x delta "+two);
-        capture("05-reset");Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus touch reveal/hide, focus transport, data, replay, delayed-seek history guard, cancel and stale approval, branch, reset\n");finish(Activity.RESULT_OK,result);
+        capture("05-reset");Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, buffered GPU presentation, real 1x/2x displayed time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus touch reveal/hide, focus transport, data, replay, delayed-seek history guard, cancel and stale approval, branch, reset\n");finish(Activity.RESULT_OK,result);
     }
     @Override public void onStart(){try{test();}catch(Throwable t){try{capture("failure");}catch(Throwable ignored){}Bundle b=new Bundle();b.putString("stream","THEIA_UI_FAIL: "+android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,b);}}
 }

@@ -42,7 +42,7 @@ jobs:
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           done
           mkdir -p candidate
-          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk candidate/THEIA-Lab-v0.5.2-arm64.apk
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk candidate/THEIA-Lab-v0.6.0-arm64.apk
           cp app/build/outputs/apk/debug/app-x86_64-debug.apk candidate/app-x86_64-debug.apk
           mapfile -t tests < <(find app/build/outputs/apk/androidTest -name '*.apk')
           test "${#tests[@]}" -eq 1
@@ -94,6 +94,11 @@ jobs:
             adb shell settings put secure user_setup_complete 1
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
+            # This disposable AOSP runner's Launcher3 crashes with the Fold geometry.
+            # Remove only that unrelated package, never suppress app or system ANRs.
+            adb shell am force-stop com.android.launcher3
+            adb shell pm disable-user --user 0 com.android.launcher3
+            adb shell pm list packages -d | grep -q '^package:com.android.launcher3'
             adb shell wm size | tee ui-results/display-size.txt
             adb shell wm density | tee ui-results/display-density.txt
             grep -q 'Physical size: 1200x1400' ui-results/display-size.txt
@@ -109,14 +114,14 @@ jobs:
             grep -q '^INSTRUMENTATION_CODE: -1[[:space:]]*$' ui-results/instrumentation.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: THEIA-Lab-v0.5.2-arm64
-          path: android/candidate/THEIA-Lab-v0.5.2-arm64.apk
+          name: THEIA-Lab-v0.6.0-arm64
+          path: android/candidate/THEIA-Lab-v0.6.0-arm64.apk
           if-no-files-found: error
       - name: Save runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: THEIA-Lab-v0.5.2-ui-evidence
+          name: THEIA-Lab-v0.6.0-ui-evidence
           path: android/ui-results/
           if-no-files-found: warn
           overwrite: true
