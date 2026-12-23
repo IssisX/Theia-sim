@@ -49,7 +49,9 @@ public final class MainActivity extends Activity {
     private View dockGap;
     private FrameLayout stage;
     private ScrollView scroll;
-    private TextView rateStatus;
+    private TextView rateStatus, rateSelection, maxRate;
+    private LinearLayout rateTray;
+    private SeekBar rateSlider;
     private final SeekBar[] parameterSliders=new SeekBar[PARAM.length];
     private final TextView[] recommendations=new TextView[PARAM.length];
     private TextView scenario,status,time,play,step,reset,speed,modeLabel,legend,hint,exitCinema,panelTitle,expand,stageRun;
@@ -103,10 +105,10 @@ public final class MainActivity extends Activity {
         expand=action("Expand",()->{expanded=!expanded;applyLayout();});fixed(inspectorHeader,expand,72,48,4);TextView close=action("Close",this::closePanel);fixed(inspectorHeader,close,60,48,0);inspector.addView(inspectorHeader,new LinearLayout.LayoutParams(-1,-2));divider(inspector);
         scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);scroll.setClipToPadding(true);body=column();body.setPadding(dp(12),dp(10),dp(12),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));inspector.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         footer=column();footer.setPadding(dp(12),dp(6),dp(12),dp(8));inspector.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setVisibility(View.GONE);
-        divider(root);dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(5));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
+        divider(root);buildRateTray();dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(5));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
         transport=row();reset=action("Reset",this::resetRun);fixed(transport,reset,58,48,5);play=action("Launch",this::togglePlay);style(play,false,true);transport.addView(play,new LinearLayout.LayoutParams(0,dp(48),1));
         step=action("Step",this::stepRun);LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(58),dp(48));st.leftMargin=dp(5);transport.addView(step,st);
-        speed=action("1×",this::chooseSpeed);speed.setContentDescription("Playback rate: 1×");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(64),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
+        speed=action("1×",()->showRateTray(rateTray.getVisibility()!=View.VISIBLE));speed.setContentDescription("Playback rate: 1×");LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(64),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
         dockGap=new View(this);dock.addView(dockGap,new LinearLayout.LayoutParams(1,dp(4)));nav=row();for(int i=0;i<4;i++){final int k=i;tabs[i]=action(TABS[i],()->togglePanel(k));tabs[i].setTextSize(12);tabs[i].setPadding(dp(4),dp(3),dp(4),dp(3));flex(nav,tabs[i],i<3?4:0);}dock.addView(nav);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)root.post(this::applyLayout);});
         work.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)work.post(this::applyLayout);});
@@ -125,7 +127,7 @@ public final class MainActivity extends Activity {
         expand.setText(expanded?"Split":"Expand");expand.setEnabled(!expanded||wide||Math.round(h*.46f)>=dp(144));
     }
     private void layout(View v,int w,int h,float weight){LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();if(lp.width!=w||lp.height!=h||lp.weight!=weight)v.setLayoutParams(new LinearLayout.LayoutParams(w,h,weight));}
-    private void setCinema(boolean yes){cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();}
+    private void setCinema(boolean yes){if(yes)showRateTray(false);cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();}
     private void togglePanel(int k){if(open==k){closePanel();return;}open=k;expanded=false;renderPanel();applyLayout();}
     private void closePanel(){open=-1;expanded=false;scrubbing=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);applyLayout();}
     private void renderPanel(){
@@ -148,10 +150,10 @@ public final class MainActivity extends Activity {
         body.addView(presetButton,new LinearLayout.LayoutParams(-1,dp(48)));
         presetDetail=text(DESCRIPTIONS[draftPreset],12,SECONDARY,false);body.addView(presetDetail);space(body,8);
         body.addView(action("Use recommended settings",()->{draft=recommended(draftPreset);updateDraft();}),new LinearLayout.LayoutParams(-1,dp(48)));
-        note("Preset starting values, not a validated prediction. 1,200 particles is a balanced starting point; 600 for fast exploration, 3,600 for finer sampling at higher CPU cost.");
+        note("Model preset defaults · slide or tap for exact values.");
         label("COLLISION · SLIDE OR TAP VALUE");
         for(int i=0;i<PARAM.length;i++){
-            if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");}
+            if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");note("600 for exploration · 1,200 balanced · 3,600 finer sampling, higher CPU cost.");}
             if(i==5){space(body,12);label("MATERIAL & SOLVER");}
             final int k=i;LinearLayout r=row();LinearLayout desc=column();
             desc.addView(text(PARAM[i],13,INK,true));desc.addView(text(HELP[i],11,SECONDARY,false));
@@ -212,13 +214,36 @@ public final class MainActivity extends Activity {
     }
     private void stepRun(){if(canAct())confirmBranch(()->{if(canAct())sim.step();});}
     private void togglePlay(){if(!canAct())return;if(sim.playing){sim.playing=false;refreshUi();}else confirmBranch(()->{if(canAct()){sim.playing=true;refreshUi();}});}
-    private String rateText(float rate){return rate==Math.round(rate)?f("%.0f×",rate):f("%.1f×",rate);}
-    private void chooseSpeed(){
-        String[] labels=new String[RATES.length];int current=1;
-        for(int i=0;i<RATES.length;i++){labels[i]=rateText(RATES[i]);if(sim.speed==RATES[i])current=i;}
-        new AlertDialog.Builder(this).setTitle("Playback rate · relative to calibrated 1×")
-            .setSingleChoiceItems(labels,current,(d,w)->{sim.speed=RATES[w];speed.setText(labels[w]);speed.setContentDescription("Playback rate: "+labels[w]);d.dismiss();refreshUi();})
-            .setNegativeButton("Cancel",null).show();
+    private String rateText(float rate){if(Float.isInfinite(rate))return "Max";return rate==Math.round(rate)?f("%.0f×",rate):f("%.1f×",rate);}
+    private void buildRateTray(){
+        rateTray=column();rateTray.setPadding(dp(8),dp(4),dp(8),dp(4));rateTray.setBackgroundColor(PANEL);
+        rateSelection=text("Playback · 1× calibrated",11,SECONDARY,true);rateTray.addView(rateSelection);
+        LinearLayout r=row();
+        TextView minus=action("−",()->adjustRate(-1));minus.setContentDescription("Slower playback");fixed(r,minus,48,48,4);
+        rateSlider=new SeekBar(this);rateSlider.setContentDescription("Playback speed slider");rateSlider.setMax(RATES.length-1);rateSlider.setProgress(1);styleSeek(rateSlider);
+        r.addView(rateSlider,new LinearLayout.LayoutParams(0,dp(48),1));
+        rateSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int p,boolean user){if(user)setRate(RATES[p]);}
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){setRate(RATES[s.getProgress()]);}
+        });
+        TextView plus=action("+",()->adjustRate(1));plus.setContentDescription("Faster playback");fixed(r,plus,48,48,4);
+        maxRate=action("Max",()->setRate(Float.POSITIVE_INFINITY));fixed(r,maxRate,52,48,4);
+        fixed(r,action("Done",()->showRateTray(false)),56,48,0);rateTray.addView(r);
+        root.addView(rateTray,new LinearLayout.LayoutParams(-1,-2));rateTray.setVisibility(View.GONE);
+    }
+    private void showRateTray(boolean yes){rateTray.setVisibility(yes?View.VISIBLE:View.GONE);if(yes)updateRateTray();}
+    private void adjustRate(int delta){
+        int index=Float.isInfinite(sim.speed)?RATES.length:Math.round(sim.speed*2)-1;
+        int next=Math.max(0,Math.min(RATES.length-1,index+delta));setRate(RATES[next]);
+    }
+    private void setRate(float rate){sim.speed=rate;speed.setText(rateText(rate));speed.setContentDescription("Playback rate: "+rateText(rate));updateRateTray();refreshUi();}
+    private void updateRateTray(){
+        if(rateSlider==null)return;
+        boolean max=Float.isInfinite(sim.speed);int p=max?RATES.length-1:Math.round(sim.speed*2)-1;
+        if(rateSlider.getProgress()!=p)rateSlider.setProgress(p);
+        style(maxRate,max,false);
+        rateSelection.setText(max?"Max · all available solver capacity":"Playback "+rateText(sim.speed)+" · calibrated to this run");
     }
 
     private void displayPanel(){
@@ -246,7 +271,7 @@ public final class MainActivity extends Activity {
         boolean replay=a[28]>.5f&&!sim.playing;status.setText(pending?"STAGING":sim.playing?"RUNNING":replay?"REPLAY":a[2]==0?"STAGED":"PAUSED");status.setTextColor(pending||replay?AMBER:sim.playing?GREEN:SECONDARY);
         play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch":"Resume");scenario.setText(PRESETS[selected]);time.setText(value(a[3],"T+ %.3f h"));
         rateStatus.setVisibility(sim.playing?View.VISIBLE:View.GONE);
-        float actual=sim.clock.achieved();boolean limited=actual>0&&actual<sim.speed*.8f;
+        float actual=sim.clock.achieved();boolean limited=actual>0&&Float.isFinite(sim.speed)&&actual<sim.speed*.8f;
         rateStatus.setText(sim.clock.reference<=0?"Calibrating rate…":actual<=0?"Measuring rate…":"Actual "+rateText(actual)+(limited?" · limited":""));
         rateStatus.setTextColor(limited?AMBER:SECONDARY);
         if(timeline!=null&&!scrubbing){timeline.setMax(Math.max(0,(int)a[15]-1));timeline.setProgress((int)a[14]);timeline.setEnabled(a[15]>1&&enabled);frameLabel.setText(f("Frame %d / %d · T+ %.3f h",(int)a[14]+1,(int)a[15],a[3]));}
@@ -259,6 +284,6 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();active=true;sim.suspended=false;surface.onResume();main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){active=false;main.removeCallbacks(refresh);sim.suspended=true;surface.onPause();super.onPause();}
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.post(this::applyLayout);}
-    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(expanded){if(expand.isEnabled()){expanded=false;applyLayout();}else closePanel();}else if(open>=0)closePanel();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(rateTray.getVisibility()==View.VISIBLE)showRateTray(false);else if(expanded){if(expand.isEnabled()){expanded=false;applyLayout();}else closePanel();}else if(open>=0)closePanel();else super.onBackPressed();}
     @Override protected void onDestroy(){active=false;main.removeCallbacks(refresh);sim.close();super.onDestroy();}
 }

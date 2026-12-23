@@ -19,10 +19,16 @@ public final class PlaybackClockTest {
         int four=window(c,t,cost,4,20_000_000_000L);
         near((float)two/one,2,.2f,"2x real steps");near((float)four/one,4,.35f,"4x real steps");
         near(c.achieved(),4,.5f,"measured multiplier");
+        c.pause();t+=21_000_000_000L;
+        int mid=window(c,t,cost,1.5f,20_000_000_000L);c.pause();t+=21_000_000_000L;
+        int mid2=window(c,t,cost,2.5f,20_000_000_000L);c.pause();t+=21_000_000_000L;
+        int max=window(c,t,cost,Float.POSITIVE_INFINITY,20_000_000_000L);
+        near((float)mid/one,1.5f,.18f,"1.5x real steps");near((float)mid2/one,2.5f,.22f,"2.5x real steps");
+        check(max>four,"Max does not impose the 4x pacing ceiling");
         c.pause();check(c.actualSteps==0&&c.reference==ref,"pause resets measurement, not baseline");
         t+=21_000_000_000L;window(c,t,500_000_000L,4,20_000_000_000L);
         check(c.achieved()<4*.8f,"thermal/CPU limit reported honestly");
         c.reset();check(c.reference==0&&c.capacity==0&&c.achieved()==0,"new run calibrates");
-        System.out.println("PASS PlaybackClock: fixed-step pacing, 1x/2x/4x ratios "+one+"/"+two+"/"+four+", capacity limit, pause, reset");
+        System.out.println("PASS PlaybackClock: fixed-step pacing, 1x/2x/4x ratios "+one+"/"+two+"/"+four+", 1.5x/2.5x/Max "+mid+"/"+mid2+"/"+max+", capacity limit, pause, reset");
     }
 }

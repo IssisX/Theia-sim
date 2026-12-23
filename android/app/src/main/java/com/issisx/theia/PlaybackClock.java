@@ -11,7 +11,7 @@ final class PlaybackClock {
     static final float MAX_RATE=4f;
     boolean due(long now,float rate){
         if(rate!=request){request=rate;windowStart=0;intervals=0;actualSteps=0;}
-        if(reference>0 && lastStart!=0 && now-lastStart < 1e9/(reference*rate))return false;
+        if(reference>0 && lastStart!=0 && Float.isFinite(rate) && now-lastStart < 1e9/(reference*rate))return false;
         lastStart=now;return true;
     }
     void completed(long start,long end){
