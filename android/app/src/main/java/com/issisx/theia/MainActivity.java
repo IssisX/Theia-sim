@@ -1,141 +1,192 @@
 package com.issisx.theia;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** Viewport-first observation deck. Panels are non-modal siblings of the surface. */
+/** Scientific workbench. The surface and inspector are siblings, never overlapping. */
 public final class MainActivity extends Activity {
-    private static final int BG=0xff05090f, PANEL=0xff101a27, BORDER=0xff283b4b, CYAN=0xff9ce7f2, WHITE=0xfff1f7fa, DIM=0xff95abbb, AMBER=0xffffb77a;
-    private static final String[] PRESET_KEYS={"theia","synestia","grazing","headon","equalmass","double"};
-    private static final String[] PRESET_NAMES={"Canonical Theia","Synestia","Hit-and-run","Head-on shock","Equal merger","Double impact"};
-    private static final float[][] PRESET_VALUES={{45,1.04f,.15f},{48,1.2f,.36f},{64,1.38f,.24f},{5,1.54f,.28f},{41,1.08f,.48f},{39,1.12f,.20f}};
-    private static final String[] VIS_NAMES={"Cinematic","Thermal","Energy","Temperature","Density","Velocity","Phase"};
-    private static final String[] TABS={"Setup","View","Replay","Data"};
-    private static final float[] PARAM_MIN={0,.6f,.05f,600}, PARAM_MAX={85,2.8f,.55f,3600}, PARAM_STEP={1,.01f,.01f,300};
-    private static final String[] PARAM_NAMES={"Angle","Speed","Mass ratio","Particles"};
+    private static final int BG=0xff080d14, PANEL=0xff101923, FIELD=0xff0c141d, LINE=0xff2b3947,
+        INK=0xffedf3f8, SECONDARY=0xffa6b7c6, ACCENT=0xff83d7e8, AMBER=0xfff0bc82, GREEN=0xff9ed9b6;
+    private static final String[] KEYS={"theia","synestia","grazing","headon","equalmass","double"};
+    private static final String[] PRESETS={"Canonical Theia","Fast-spinning synestia","Hit-and-run","Head-on impact","Equal-mass merger","Double impact"};
+    private static final String[] DESCRIPTIONS={"Oblique collision · Mars-mass impactor", "High-spin target · vapor-rich torus", "Grazing collision · mantle stripping", "Near-direct collision · strong shock", "Comparable masses · symmetric ejecta", "Primary and trailing volatile-rich impactor"};
+    private static final double[][] VALUES={{45,1.04,.15,.32,.18},{48,1.2,.36,.30,.68},{64,1.38,.24,.34,.16},{5,1.54,.28,.34,.05},{41,1.08,.48,.32,.24},{39,1.12,.20,.30,.22}};
+    private static final String[] MODES={"Cinematic","Thermal","Energy transfer","Temperature","Density","Velocity","Material phase"};
+    private static final String[] LEGENDS={"Illustrative lighting · not a quantitative color scale","Material + heat + shock (composite)","Cyan: compression · amber: shear · magenta/gold: shock","Basalt → red → orange → gold (temperature)","Blue → green → amber (increasing density)","Blue → cyan → green → red (increasing speed)","Blue: solid · orange: molten · gold: vapor"};
+    private static final String[] TABS={"Experiment","Display","Timeline","Data"};
+    private static final String[] PARAM={"Impact angle","Impact speed","Impactor mass ratio","Particle count","Random seed","Iron core fraction","Target spin","EOS stiffness","Shock viscosity"};
+    private static final String[] UNITS={"°","v / vₑₛ꜀","Mᵢ / Mₑ","particles","","mass fraction","rad / T₀","×","α"};
+    private static final String[] HELP={"0° head-on; 85° grazing","Multiple of mutual escape speed","Impactor mass / target mass","Requested SPH resolution","Reproduce identical initial conditions","Target iron mass / total mass","Initial target angular velocity","Bulk modulus multiplier","Monaghan viscosity coefficient"};
+    private static final double[] MIN={0,.6,.05,600,1,.15,0,.6,.4}, MAX={85,2.8,.55,3600,99999999,.55,.85,1.8,2};
     private final Handler main=new Handler(Looper.getMainLooper());
     private Simulation sim; private SpaceRenderer renderer; private GLSurfaceView surface;
-    private LinearLayout root,header,dock,panel,quick;
-    private FrameLayout stage; private TextView phase,scenario,play,time,perf,quickTemp,quickDisk,hint,exitCinema,focus;
-    private TextView[] tabs=new TextView[4]; private TextView[] detailValues; private TextView replayLabel;
-    private SeekBar timeline; private boolean scrubbing=false,active=true,cinema=false;
-    private int openTab=-1,selected=0,count=1200,seed=1337; private float angle=45,velocity=1.04f,mass=.15f;
-    private int draftPreset,draftParam; private float[] draft=new float[4];
-    private final Runnable refresh=new Runnable(){@Override public void run(){if(active){refreshUi();main.postDelayed(this,150);}}};
-    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);sim=new Simulation(this);renderer=new SpaceRenderer(this,sim);build();}
+    private LinearLayout root,header,work,inspector,inspectorHeader,body,footer,dock,transport,nav;
+    private View dockGap;
+    private FrameLayout stage;
+    private ScrollView scroll;
+    private TextView scenario,status,time,play,step,reset,speed,modeLabel,legend,hint,exitCinema,panelTitle,expand,stageRun;
+    private TextView[] tabs=new TextView[4], values=new TextView[PARAM.length], detailValues;
+    private TextView presetButton,presetDetail,summary,frameLabel,discard;
+    private SeekBar timeline;
+    private int open=-1,selected=0,draftPreset=0,mode=0;
+    private double[] applied={45,1.04,.15,1200,1337,.32,.18,1.0,1.1}, draft=applied.clone();
+    private boolean cinema=false,expanded=false,scrubbing=false,active=true,pending=false,dirty=false;
+    private float[] beforeStage;
+    private final Runnable refresh=new Runnable(){@Override public void run(){if(active){refreshUi();main.postDelayed(this,180);}}};
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        sim=new Simulation(this);renderer=new SpaceRenderer(this,sim);build();
+    }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private GradientDrawable bg(int color,int stroke,float radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    private GradientDrawable gradient(int top,int bottom,float radius){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{top,bottom});d.setCornerRadius(dp(radius));return d;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
-    private TextView text(String s,float sp,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setFontFeatureSettings("tnum");if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
-    private TextView button(String s,Runnable r){TextView t=text(s,13,WHITE,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(8),0,dp(8),0);t.setMinHeight(dp(48));t.setMinWidth(dp(48));t.setBackground(bg(PANEL,BORDER,12));t.setClickable(true);t.setFocusable(true);t.setOnClickListener(v->r.run());return t;}
-    private void highlight(TextView t,boolean yes){t.setTextColor(yes?BG:WHITE);t.setBackground(bg(yes?CYAN:PANEL,yes?0:BORDER,12));}
-    private void item(LinearLayout l,View v,int width,int height,int margin){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(width<0?width:dp(width),height<0?height:dp(height));p.rightMargin=dp(margin);l.addView(v,p);}
-    private void weighted(LinearLayout l,View v,float weight,int margin){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),weight);p.rightMargin=dp(margin);l.addView(v,p);}
-    private HorizontalScrollView horizontal(LinearLayout content){HorizontalScrollView s=new HorizontalScrollView(this);s.setHorizontalScrollBarEnabled(false);s.setFillViewport(false);s.setClipToPadding(false);s.addView(content,new ViewGroup.LayoutParams(-2,-2));return s;}
-    private void gap(LinearLayout c,int height){c.addView(new View(this),new LinearLayout.LayoutParams(1,dp(height)));}
+    private GradientDrawable shape(int fill,int stroke,float radius){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
+    private TextView text(String s,float sp,int color,boolean medium){TextView v=new TextView(this);v.setText(s);v.setTextSize(sp);v.setTextColor(color);v.setFontFeatureSettings("tnum");if(medium)v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return v;}
+    private TextView action(String label,Runnable run){TextView b=text(label,13,INK,true);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(48));b.setMinWidth(dp(48));b.setPadding(dp(8),dp(3),dp(8),dp(3));b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->run.run());style(b,false,false);return b;}
+    private void style(TextView b,boolean selected,boolean primary){int fill=primary?ACCENT:selected?0xff193443:FIELD;int stroke=primary?0:selected?0xff4f8495:LINE;b.setTextColor(primary?BG:selected?ACCENT:INK);b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3383d7e8),shape(fill,stroke,8),null));b.setSelected(selected);}
+    private void fixed(LinearLayout p,View v,int width,int height,int margin){LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(width<0?width:dp(width),height<0?height:dp(height));a.rightMargin=dp(margin);p.addView(v,a);}
+    private void flex(LinearLayout p,View v,int margin){LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.rightMargin=dp(margin);p.addView(v,a);}
+    private void divider(LinearLayout p){View v=new View(this);v.setBackgroundColor(LINE);p.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
+    private void space(LinearLayout p,int h){p.addView(new View(this),new LinearLayout.LayoutParams(1,dp(h)));}
+    private String f(String fmt,Object... a){return String.format(Locale.US,fmt,a);}
+    private String value(float n,String fmt){return Float.isFinite(n)?f(fmt,n):"—";}
+    private boolean integral(int i){return i==3||i==4;}
+    private String number(int i,double n){return integral(i)?f("%.0f",n):i==0?f("%.1f",n):f("%.3f",n);}
+    private int activeMode(){return renderer.cinematic?0:renderer.visual+1;}
+
     private void build(){
         root=column();root.setBackgroundColor(BG);setContentView(root);
-        header=row();header.setPadding(dp(14),dp(4),dp(8),dp(4));
-        LinearLayout identity=column();TextView brand=text("T H E I A",22,WHITE,true);brand.setLetterSpacing(.06f);identity.addView(brand);scenario=text(PRESET_NAMES[0],11,DIM,false);scenario.setSingleLine(true);identity.addView(scenario);header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
-        phase=text("LOADING",10,CYAN,true);phase.setLetterSpacing(.06f);phase.setPadding(dp(8),dp(6),dp(8),dp(6));phase.setBackground(bg(PANEL,BORDER,8));item(header,phase,-2,-2,8);
-        focus=button("Cinema",()->setCinema(true));item(header,focus,-2,48,0);root.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        stage=new FrameLayout(this);stage.setBackgroundColor(BG);root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(3);surface.setEGLConfigChooser(8,8,8,0,24,0);surface.setPreserveEGLContextOnPause(true);surface.setRenderer(renderer);stage.addView(surface,new FrameLayout.LayoutParams(-1,-1));attachGestures();
-        exitCinema=button("Exit cinema",()->setCinema(false));exitCinema.setBackground(bg(0xc913202c,BORDER,12));FrameLayout.LayoutParams xp=new FrameLayout.LayoutParams(-2,dp(48),Gravity.TOP|Gravity.RIGHT);xp.setMargins(dp(12),dp(12),dp(12),0);stage.addView(exitCinema,xp);exitCinema.setVisibility(View.GONE);
-        hint=text("",12,AMBER,true);hint.setGravity(Gravity.CENTER);hint.setPadding(dp(10),dp(6),dp(10),dp(6));hint.setBackground(bg(0xe6121823,BORDER,8));FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);hp.topMargin=dp(10);stage.addView(hint,hp);hint.setVisibility(View.GONE);
-        panel=column();panel.setBackground(bg(PANEL,0,0));panel.setVisibility(View.GONE);root.addView(panel,new LinearLayout.LayoutParams(-1,0));
-        dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(6));dock.setBackground(gradient(0xff101b28,0xff080f18,0));root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
-        quick=row();quick.setPadding(dp(6),0,dp(6),dp(2));time=text("T+ —",12,WHITE,true);item(quick,time,-2,-2,8);quickTemp=text("— K",11,AMBER,true);item(quick,quickTemp,-2,-2,8);quickDisk=text("— M☾",11,DIM,true);item(quick,quickDisk,-2,-2,6);perf=text("— fps",10,DIM,false);perf.setGravity(Gravity.RIGHT);perf.setSingleLine(true);quick.addView(perf,new LinearLayout.LayoutParams(0,-2,1));dock.addView(quick,new LinearLayout.LayoutParams(-1,dp(25)));
-        LinearLayout controls=row();TextView reset=button("Reset",()->{sim.reset(PRESET_KEYS[selected],angle,velocity,mass,count,seed);});item(controls,reset,62,48,5);
-        play=button("Launch impact",()->{if(!sim.ready||sim.error.get()!=null)return;sim.playing=!sim.playing;refreshUi();});highlight(play,true);weighted(controls,play,1,5);
-        TextView step=button("Step",()->{if(sim.ready)sim.step();});item(controls,step,58,48,5);TextView speed=button("1×",()->{});speed.setOnClickListener(v->{sim.speed=sim.speed==.5f?1:sim.speed==1?2:sim.speed==2?4:.5f;speed.setText(format(sim.speed)+"×");});item(controls,speed,52,48,0);dock.addView(controls);
-        gap(dock,4);LinearLayout tabRow=row();for(int i=0;i<4;i++){final int tab=i;tabs[i]=button(TABS[i],()->togglePanel(tab));weighted(tabRow,tabs[i],1,i<3?5:0);}dock.addView(tabRow);
-        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot&&openTab>=0)sizePanel();});adapt(getResources().getConfiguration());
+        header=row();header.setPadding(dp(12),dp(3),dp(8),dp(3));
+        LinearLayout identity=column();TextView brand=text("THEIA  /  IMPACT LAB",12,ACCENT,true);brand.setLetterSpacing(.07f);identity.addView(brand);
+        scenario=text(PRESETS[0],16,INK,true);scenario.setMaxLines(1);scenario.setEllipsize(android.text.TextUtils.TruncateAt.END);identity.addView(scenario);header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout clock=column();clock.setGravity(Gravity.END);status=text("LOADING",10,SECONDARY,true);time=text("T+ — h",13,INK,true);clock.addView(status);clock.addView(time);fixed(header,clock,-2,-2,8);
+        fixed(header,action("Focus",()->setCinema(true)),64,48,0);root.addView(header,new LinearLayout.LayoutParams(-1,-2));divider(root);
+        work=row();work.setGravity(Gravity.TOP);root.addView(work,new LinearLayout.LayoutParams(-1,0,1));
+        stage=new FrameLayout(this);stage.setBackgroundColor(BG);work.addView(stage,new LinearLayout.LayoutParams(0,-1,1));
+        surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(3);surface.setEGLConfigChooser(8,8,8,0,24,0);surface.setPreserveEGLContextOnPause(true);surface.setRenderer(renderer);surface.setContentDescription("Simulation viewport");surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);stage.addView(surface,new FrameLayout.LayoutParams(-1,-1));attachGestures();
+        LinearLayout viewLabel=column();viewLabel.setPadding(dp(8),dp(5),dp(8),dp(5));viewLabel.setBackground(shape(0xbb080d14,0,6));
+        modeLabel=text("Cinematic",11,INK,true);legend=text(LEGENDS[0],10,SECONDARY,false);legend.setMaxLines(2);viewLabel.addView(modeLabel);viewLabel.addView(legend);
+        FrameLayout.LayoutParams vl=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);vl.setMargins(dp(8),dp(8),dp(8),0);stage.addView(viewLabel,vl);
+        hint=text("",12,AMBER,true);hint.setPadding(dp(10),dp(8),dp(10),dp(8));hint.setBackground(shape(0xf5101923,LINE,8));FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);hp.setMargins(dp(12),0,dp(12),0);stage.addView(hint,hp);hint.setVisibility(View.GONE);
+        exitCinema=action("Exit focus",()->setCinema(false));FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(-2,dp(48),Gravity.BOTTOM|Gravity.END);ep.setMargins(dp(8),0,dp(8),dp(8));stage.addView(exitCinema,ep);exitCinema.setVisibility(View.GONE);
+        inspector=column();inspector.setBackgroundColor(PANEL);work.addView(inspector,new LinearLayout.LayoutParams(dp(280),-1));inspector.setVisibility(View.GONE);
+        inspectorHeader=row();inspectorHeader.setPadding(dp(12),0,dp(6),0);panelTitle=text("Experiment",17,INK,true);inspectorHeader.addView(panelTitle,new LinearLayout.LayoutParams(0,-2,1));
+        expand=action("Expand",()->{expanded=!expanded;applyLayout();});fixed(inspectorHeader,expand,72,48,4);TextView close=action("Close",this::closePanel);fixed(inspectorHeader,close,60,48,0);inspector.addView(inspectorHeader,new LinearLayout.LayoutParams(-1,-2));divider(inspector);
+        scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);scroll.setClipToPadding(true);body=column();body.setPadding(dp(12),dp(10),dp(12),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));inspector.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        footer=column();footer.setPadding(dp(12),dp(6),dp(12),dp(8));inspector.addView(footer,new LinearLayout.LayoutParams(-1,-2));footer.setVisibility(View.GONE);
+        divider(root);dock=column();dock.setPadding(dp(8),dp(4),dp(8),dp(5));dock.setBackgroundColor(PANEL);root.addView(dock,new LinearLayout.LayoutParams(-1,-2));
+        transport=row();reset=action("Reset",this::resetRun);fixed(transport,reset,58,48,5);play=action("Launch",this::togglePlay);style(play,false,true);transport.addView(play,new LinearLayout.LayoutParams(0,dp(48),1));
+        step=action("Step",()->{if(canAct())sim.step();});LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(dp(58),dp(48));st.leftMargin=dp(5);transport.addView(step,st);
+        speed=action("1×",this::chooseSpeed);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(52),dp(48));sp.leftMargin=dp(5);transport.addView(speed,sp);dock.addView(transport);
+        dockGap=new View(this);dock.addView(dockGap,new LinearLayout.LayoutParams(1,dp(4)));nav=row();for(int i=0;i<4;i++){final int k=i;tabs[i]=action(TABS[i],()->togglePanel(k));tabs[i].setTextSize(12);tabs[i].setPadding(dp(4),dp(3),dp(4),dp(3));flex(nav,tabs[i],i<3?4:0);}dock.addView(nav);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)root.post(this::applyLayout);});
+        work.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)work.post(this::applyLayout);});
+        applyLayout();
     }
-    private void setCinema(boolean yes){
-        cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);panel.setVisibility(yes||openTab<0?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);
-        // Hide system bars only in cinema; the always-visible exit control restores them.
-        getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);
-        if(!yes&&openTab>=0)sizePanel();
+    /** Size based on measured work area, not screen or dialog dimensions. */
+    private void applyLayout(){
+        if(work==null)return;int w=work.getWidth(),h=work.getHeight();if(w<=0||h<=0)return;
+        boolean shown=open>=0&&!cinema;
+        boolean wide=w>=dp(560)&&h>=dp(280);
+        boolean compactDock=w>=dp(600);dock.setOrientation(compactDock?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);dock.setGravity(Gravity.CENTER_VERTICAL);layout(transport,compactDock?0:-1,-2,compactDock?1f:0);layout(dockGap,compactDock?dp(8):1,compactDock?1:dp(4),0);layout(nav,compactDock?0:-1,-2,compactDock?1.2f:0);
+        if(shown&&expanded){work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.GONE);inspector.setVisibility(View.VISIBLE);layout(inspector,-1,0,1);}
+        else if(shown&&wide){work.setOrientation(LinearLayout.HORIZONTAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,0,-1,1);int side=Math.min(dp(340),Math.max(dp(230),Math.round(w*.44f)));layout(inspector,side,-1,0);}
+        else if(shown){work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.VISIBLE);layout(stage,-1,0,1);int ph=Math.min(dp(330),Math.round(h*.46f));if(ph<dp(144)){expanded=true;applyLayout();return;}layout(inspector,-1,ph,0);}
+        else{work.setOrientation(LinearLayout.VERTICAL);stage.setVisibility(View.VISIBLE);inspector.setVisibility(View.GONE);layout(stage,-1,0,1);}
+        expand.setText(expanded?"Split":"Expand");expand.setEnabled(!expanded||wide||Math.round(h*.46f)>=dp(144));
     }
-    private void sizePanel(){if(openTab<0||cinema)return;int h=root.getHeight();if(h<=0)h=getResources().getDisplayMetrics().heightPixels;int available=Math.max(dp(104),h-header.getHeight()-dock.getHeight());int max=Math.max(dp(96),Math.min(dp(250),Math.round(available*.40f)));ViewGroup.LayoutParams lp=panel.getLayoutParams();if(lp.height!=max){lp.height=max;panel.setLayoutParams(lp);}}
-    private void togglePanel(int tab){if(openTab==tab){closePanel();return;}openTab=tab;timeline=null;detailValues=null;replayLabel=null;if(tab==0){draftPreset=selected;draft=new float[]{angle,velocity,mass,count};draftParam=0;}renderPanel();}
-    private void closePanel(){openTab=-1;panel.setVisibility(View.GONE);timeline=null;detailValues=null;replayLabel=null;for(TextView t:tabs)highlight(t,false);}
+    private void layout(View v,int w,int h,float weight){LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();if(lp.width!=w||lp.height!=h||lp.weight!=weight)v.setLayoutParams(new LinearLayout.LayoutParams(w,h,weight));}
+    private void setCinema(boolean yes){cinema=yes;header.setVisibility(yes?View.GONE:View.VISIBLE);dock.setVisibility(yes?View.GONE:View.VISIBLE);exitCinema.setVisibility(yes?View.VISIBLE:View.GONE);getWindow().getDecorView().setSystemUiVisibility(yes?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);applyLayout();}
+    private void togglePanel(int k){if(open==k){closePanel();return;}open=k;expanded=false;renderPanel();applyLayout();}
+    private void closePanel(){open=-1;expanded=false;timeline=null;detailValues=null;for(TextView t:tabs)style(t,false,false);applyLayout();}
     private void renderPanel(){
-        panel.removeAllViews();for(int i=0;i<tabs.length;i++)highlight(tabs[i],i==openTab);panel.setVisibility(View.VISIBLE);
-        LinearLayout body=column();body.setPadding(dp(10),dp(5),dp(10),dp(5));ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
-        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if(openTab==0){setupPanel(body);TextView apply=button("Apply & stage collision",()->{selected=draftPreset;angle=draft[0];velocity=draft[1];mass=draft[2];count=Math.round(draft[3]);sim.reset(PRESET_KEYS[selected],angle,velocity,mass,count,seed);renderer.frame();closePanel();});highlight(apply,true);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.setMargins(dp(8),0,dp(8),dp(4));panel.addView(apply,p);}
-        else if(openTab==1)viewPanel(body);else if(openTab==2)replayPanel(body);else dataPanel(body);
-        sizePanel();refreshUi();
+        if(open<0)return;panelTitle.setText(TABS[open]);for(int i=0;i<tabs.length;i++)style(tabs[i],i==open,false);
+        timeline=null;detailValues=null;body.removeAllViews();footer.removeAllViews();footer.setVisibility(View.GONE);
+        if(open==0)experimentPanel();else if(open==1)displayPanel();else if(open==2)timelinePanel();else dataPanel();
+        scroll.scrollTo(0,0);refreshUi();
     }
-    private void section(LinearLayout body,String name){TextView h=text(name,10,CYAN,true);h.setLetterSpacing(.09f);h.setPadding(dp(2),dp(2),0,dp(4));body.addView(h);}
-    private void setupPanel(LinearLayout body){
-        section(body,"COLLISION SCENARIO · changes apply on launch");LinearLayout presets=row();TextView[] chips=new TextView[6];
-        for(int i=0;i<6;i++){final int k=i;chips[i]=button(PRESET_NAMES[i],()->{draftPreset=k;System.arraycopy(PRESET_VALUES[k],0,draft,0,3);renderPanel();});highlight(chips[i],i==draftPreset);item(presets,chips[i],-2,48,5);}HorizontalScrollView presetScroll=horizontal(presets);body.addView(presetScroll);presetScroll.post(()->presetScroll.scrollTo(Math.max(0,chips[draftPreset].getLeft()-dp(8)),0));gap(body,4);
-        LinearLayout param=row();for(int i=0;i<4;i++){final int k=i;TextView b=button(PARAM_NAMES[i],()->{draftParam=k;renderPanel();});highlight(b,k==draftParam);weighted(param,b,1,i<3?4:0);}body.addView(param);
-        final int k=draftParam;slider(body,PARAM_NAMES[k],PARAM_MIN[k],PARAM_MAX[k],PARAM_STEP[k],draft[k],k==0?"°":k==1?" vₑₛ꜀":"",x->draft[k]=x);
+    private void label(String title){TextView t=text(title,11,ACCENT,true);t.setLetterSpacing(.06f);body.addView(t);space(body,5);}
+    private void note(String content){TextView n=text(content,12,SECONDARY,false);n.setLineSpacing(dp(2),1);body.addView(n);space(body,8);}
+    private void experimentPanel(){
+        label("INITIAL CONDITIONS");presetButton=action(PRESETS[draftPreset]+"  ▾",this::choosePreset);presetButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);body.addView(presetButton,new LinearLayout.LayoutParams(-1,dp(48)));
+        presetDetail=text(DESCRIPTIONS[draftPreset],12,SECONDARY,false);body.addView(presetDetail);space(body,12);label("COLLISION · TAP VALUE TO EDIT");
+        for(int i=0;i<PARAM.length;i++){if(i==3){space(body,12);label("SAMPLING & REPRODUCIBILITY");}if(i==5){space(body,12);label("MATERIAL & SOLVER");}final int k=i;LinearLayout r=row();LinearLayout desc=column();desc.addView(text(PARAM[i],13,INK,true));desc.addView(text(HELP[i],11,SECONDARY,false));r.addView(desc,new LinearLayout.LayoutParams(0,-2,1));values[i]=action(number(i,draft[i]),()->editValue(k));values[i].setContentDescription("Edit "+PARAM[i]);values[i].setGravity(Gravity.END|Gravity.CENTER_VERTICAL);values[i].setPadding(dp(6),0,dp(8),0);fixed(r,values[i],94,48,0);r.setPadding(0,dp(3),0,dp(3));body.addView(r);if(!UNITS[i].isEmpty()){TextView u=text(UNITS[i],10,SECONDARY,false);u.setGravity(Gravity.END);u.setPadding(0,0,dp(2),0);body.addView(u);}divider(body);}
+        space(body,8);note("Presets also determine impactor spin, initial separation and volatile shell. Solver time step is unchanged; the playback-rate control adjusts wall-clock pacing.");
+        footer.setVisibility(View.VISIBLE);summary=text("",11,SECONDARY,false);footer.addView(summary);stageRun=action("Stage new run",this::stageDraft);style(stageRun,false,true);LinearLayout actions=row();discard=action("Discard",()->{draft=applied.clone();draftPreset=selected;updateDraft();});fixed(actions,discard,72,48,6);actions.addView(stageRun,new LinearLayout.LayoutParams(0,dp(48),1));footer.addView(actions);updateDraft();
     }
-    private void viewPanel(LinearLayout body){
-        section(body,"CAMERA · live");LinearLayout cam=row();TextView frame=button("Frame",renderer::frame);weighted(cam,frame,1,4);TextView wide=button("Wide",()->{renderer.distance=22;renderer.follow=true;renderer.autoFrame=false;});weighted(cam,wide,1,4);TextView cut=button("Cutaway",()->{renderer.cutaway=!renderer.cutaway;renderPanel();});highlight(cut,renderer.cutaway);weighted(cam,cut,1,0);body.addView(cam);gap(body,4);
-        section(body,"RENDERING MODE");LinearLayout modes=row();for(int i=0;i<VIS_NAMES.length;i++){final int k=i;TextView b=button(VIS_NAMES[i],()->{renderer.cinematic=k==0;renderer.visual=Math.max(0,k-1);renderPanel();});highlight(b,renderer.cinematic?k==0:k==renderer.visual+1);item(modes,b,-2,48,5);}body.addView(horizontal(modes));
-        slider(body,"Bloom",0,1,.05f,renderer.bloom,"",x->renderer.bloom=x);section(body,"RENDER RESOLUTION");LinearLayout q=row();String[] names={"Auto","Detail","Eco"};for(int i=0;i<3;i++){final int k=i;TextView b=button(names[i],()->{renderer.quality=k;renderPanel();});highlight(b,i==renderer.quality);weighted(q,b,1,i<2?4:0);}body.addView(q);
+    private void choosePreset(){new AlertDialog.Builder(this).setTitle("Collision scenario").setSingleChoiceItems(PRESETS,draftPreset,(d,which)->{draftPreset=which;System.arraycopy(VALUES[which],0,draft,0,3);draft[5]=VALUES[which][3];draft[6]=VALUES[which][4];d.dismiss();updateDraft();}).setNegativeButton("Cancel",null).show();}
+    private void updateDraft(){dirty=draftPreset!=selected||!java.util.Arrays.equals(draft,applied);if(open!=0||presetButton==null)return;presetButton.setText(PRESETS[draftPreset]+"  ▾");presetDetail.setText(DESCRIPTIONS[draftPreset]);for(int i=0;i<PARAM.length;i++){values[i].setText(number(i,draft[i]));values[i].setContentDescription("Edit "+PARAM[i]+": "+number(i,draft[i])+" "+UNITS[i]);}summary.setText(dirty?"Draft changed · current run unchanged":"Initial conditions match current run");summary.setTextColor(dirty?AMBER:SECONDARY);stageRun.setEnabled(canAct());discard.setEnabled(dirty);discard.setAlpha(dirty?1f:.5f);}
+    private void editValue(int i){
+        LinearLayout c=column();c.setPadding(dp(22),dp(6),dp(22),dp(8));TextView range=text("Allowed: "+number(i,MIN[i])+" – "+number(i,MAX[i])+" "+UNITS[i],13,SECONDARY,false);c.addView(range);
+        EditText input=new EditText(this);input.setSingleLine(true);input.setInputType(InputType.TYPE_CLASS_NUMBER|(!integral(i)?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));input.setText(number(i,draft[i]));input.setSelectAllOnFocus(true);input.setContentDescription(PARAM[i]+" numeric input");c.addView(input,new LinearLayout.LayoutParams(-1,dp(56)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(PARAM[i]).setView(c).setNegativeButton("Cancel",null).setPositiveButton("Set value",null).create();dialog.setOnShowListener(x->{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{double n;try{n=Double.parseDouble(input.getText().toString().trim());}catch(NumberFormatException e){input.setError("Enter a number");return;}if(!Double.isFinite(n)||n<MIN[i]||n>MAX[i]||(integral(i)&&n!=Math.rint(n))){input.setError("Enter a value within the allowed range");return;}if(!integral(i)&&n!=(Math.round(n*(i==0?10:1000))/(double)(i==0?10:1000))){input.setError(i==0?"Use at most one decimal place":"Use at most three decimal places");return;}draft[i]=n;updateDraft();dialog.dismiss();});input.requestFocus();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);input.post(()->((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));});dialog.show();
     }
-    private void replayPanel(LinearLayout body){section(body,"RECORDED TIMELINE");replayLabel=text("—",15,WHITE,true);body.addView(replayLabel);timeline=new SeekBar(this);styleSeek(timeline);timeline.setMax(1);body.addView(timeline,new LinearLayout.LayoutParams(-1,dp(48)));timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user&&replayLabel!=null)replayLabel.setText("Frame "+(p+1)+" / "+(s.getMax()+1));}public void onStartTrackingTouch(SeekBar s){scrubbing=true;sim.playing=false;}public void onStopTrackingTouch(SeekBar s){scrubbing=false;sim.seek(s.getProgress());}});
-        LinearLayout r=row();TextView start=button("Beginning",()->sim.seek(0));weighted(r,start,1,5);TextView latest=button("Latest",sim::seekLatest);weighted(r,latest,1,0);body.addView(r);gap(body,5);body.addView(text("Play resumes from the selected frame and branches the run.",11,DIM,false));
+    private boolean canAct(){return sim.ready&&!pending&&sim.error.get()==null;}
+    private void stageDraft(){if(!canAct())return;float[] a=sim.latest.get();Runnable go=()->beginStage(draftPreset,draft.clone(),true);if(a!=null&&(a[2]>0||a[15]>1||sim.playing)){new AlertDialog.Builder(this).setTitle("Start a new experiment?").setMessage("This replaces the current run and its replay history. Your draft parameters will be used.").setNegativeButton("Keep run",null).setPositiveButton("Stage new run",(d,w)->go.run()).show();}else go.run();}
+    private void resetRun(){if(!canAct())return;new AlertDialog.Builder(this).setTitle("Reset current experiment?").setMessage("Returns to its original initial conditions and clears replay history. Unapplied draft edits are kept.").setNegativeButton("Cancel",null).setPositiveButton("Reset run",(d,w)->beginStage(selected,applied.clone(),false)).show();}
+    private void beginStage(int preset,double[] params,boolean apply){if(!canAct())return;beforeStage=sim.latest.get();pending=true;if(apply){selected=preset;applied=params;draft=applied.clone();draftPreset=preset;dirty=false;}
+        sim.reset(KEYS[preset],(float)params[0],(float)params[1],(float)params[2],(int)params[3],(int)params[4],(float)params[5],(float)params[6],(float)params[7],(float)params[8]);renderer.frame();closePanel();refreshUi();}
+    private void togglePlay(){if(!canAct())return;float[] a=sim.latest.get();if(a!=null&&a[28]>.5f&&!sim.playing){new AlertDialog.Builder(this).setTitle("Resume from replay?").setMessage("Continuing from a recorded frame creates a new branch of the run.").setNegativeButton("Cancel",null).setPositiveButton("Resume",(d,w)->{sim.playing=true;refreshUi();}).show();}else{sim.playing=!sim.playing;refreshUi();}}
+    private void chooseSpeed(){String[] labels={"0.5×","1×","2×","4×"};float[] rates={.5f,1,2,4};int current=sim.speed==.5f?0:sim.speed==2?2:sim.speed==4?3:1;new AlertDialog.Builder(this).setTitle("Playback rate").setSingleChoiceItems(labels,current,(d,w)->{sim.speed=rates[w];speed.setText(labels[w]);d.dismiss();}).setNegativeButton("Cancel",null).show();}
+
+    private void displayPanel(){
+        label("VIEW / COLOR FIELD");TextView choose=action(MODES[activeMode()]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Color field").setSingleChoiceItems(MODES,activeMode(),(d,w)->{renderer.cinematic=w==0;renderer.visual=Math.max(0,w-1);d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));note(LEGENDS[activeMode()]);
+        label("CAMERA");LinearLayout camera=row();flex(camera,action("Fit bodies",renderer::frame),5);flex(camera,action("Wide",()->{renderer.distance=22;renderer.follow=true;renderer.autoFrame=false;}),0);body.addView(camera);space(body,5);
+        LinearLayout options=row();TextView cut=action(renderer.cutaway?"Cutaway: on":"Cutaway: off",()->{renderer.cutaway=!renderer.cutaway;renderPanel();});style(cut,renderer.cutaway,false);flex(options,cut,5);TextView follow=action(renderer.follow?"Follow: on":"Follow: off",()->{renderer.follow=!renderer.follow;renderPanel();});style(follow,renderer.follow,false);flex(options,follow,0);body.addView(options);space(body,10);note("Drag to orbit · pinch to zoom. Fit bodies resets the camera.");
+        label("RENDER QUALITY");String[] q={"Adaptive","Detail","Economy"};TextView quality=action(q[renderer.quality]+"  ▾",()->new AlertDialog.Builder(this).setTitle("Render resolution").setSingleChoiceItems(q,renderer.quality,(d,w)->{renderer.quality=w;d.dismiss();renderPanel();}).setNegativeButton("Cancel",null).show());body.addView(quality,new LinearLayout.LayoutParams(-1,dp(48)));space(body,6);
+        LinearLayout intensity=row();intensity.addView(text("Bloom",13,INK,true),new LinearLayout.LayoutParams(0,-2,1));TextView val=text(f("%.0f%%",renderer.bloom*100),13,ACCENT,true);intensity.addView(val);body.addView(intensity);SeekBar slider=new SeekBar(this);slider.setContentDescription("Bloom intensity");slider.setMax(100);slider.setProgress(Math.round(renderer.bloom*100));styleSeek(slider);body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user){renderer.bloom=p/100f;val.setText(p+"%");}}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
     }
-    private void dataPanel(LinearLayout body){section(body,"LIVE MODEL DATA");String[] names={"Peak temperature","Peak pressure","Disk mass","Escaping","Angular momentum drift","Disk iron","Energy drift","Particles","Rendering","Physics worker","Graphics backend"};detailValues=new TextView[names.length];for(int i=0;i<names.length;i++){LinearLayout r=row();r.setPadding(dp(2),dp(5),dp(2),dp(5));r.addView(text(names[i],12,DIM,false),new LinearLayout.LayoutParams(0,-2,1));detailValues[i]=text("—",13,WHITE,true);detailValues[i].setGravity(Gravity.RIGHT);r.addView(detailValues[i],new LinearLayout.LayoutParams(0,-2,1));body.addView(r);}}
-    private interface Changed{void on(float value);}
-    private void styleSeek(SeekBar s){s.setProgressTintList(ColorStateList.valueOf(CYAN));s.setThumbTintList(ColorStateList.valueOf(CYAN));}
-    private void slider(LinearLayout c,String name,float min,float max,float step,float initial,String unit,Changed changed){LinearLayout r=row();r.addView(text(name,12,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView v=text(f(step>=1?"%.0f%s":"%.2f%s",initial,unit),13,CYAN,true);r.addView(v);c.addView(r);SeekBar s=new SeekBar(this);s.setMax(Math.round((max-min)/step));s.setProgress(Math.round((initial-min)/step));styleSeek(s);c.addView(s,new LinearLayout.LayoutParams(-1,dp(48)));s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){if(!user)return;float value=min+p*step;v.setText(f(step>=1?"%.0f%s":"%.2f%s",value,unit));changed.on(value);}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});}
-    private void attachGestures(){
-        ScaleGestureDetector scale=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector detector){renderer.autoFrame=false;renderer.distance=Math.max(2.8f,Math.min(100f,renderer.distance/detector.getScaleFactor()));return true;}});
-        surface.setOnTouchListener(new View.OnTouchListener(){float x,y;boolean multi;public boolean onTouch(View v,MotionEvent e){scale.onTouchEvent(e);switch(e.getActionMasked()){
-            case MotionEvent.ACTION_DOWN:x=e.getX();y=e.getY();multi=false;return true;
-            case MotionEvent.ACTION_POINTER_DOWN:multi=true;return true;
-            case MotionEvent.ACTION_POINTER_UP:multi=true;int next=e.getActionIndex()==0?1:0;if(next<e.getPointerCount()){x=e.getX(next);y=e.getY(next);}return true;
-            case MotionEvent.ACTION_MOVE:if(e.getPointerCount()==1){if(!multi&&!scale.isInProgress()){float density=getResources().getDisplayMetrics().density;renderer.yaw+=(e.getX()-x)/density*.009f;renderer.pitch=Math.max(-1.54f,Math.min(1.54f,renderer.pitch+(e.getY()-y)/density*.009f));}multi=false;x=e.getX();y=e.getY();}return true;
-            case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:multi=false;return true;default:return true;}}});
+    private void styleSeek(SeekBar s){s.setProgressTintList(ColorStateList.valueOf(ACCENT));s.setThumbTintList(ColorStateList.valueOf(ACCENT));}
+    private void timelinePanel(){label("RECORDED STATES");frameLabel=text("—",17,INK,true);body.addView(frameLabel);space(body,6);timeline=new SeekBar(this);timeline.setContentDescription("Replay timeline");styleSeek(timeline);timeline.setMax(1);body.addView(timeline,new LinearLayout.LayoutParams(-1,dp(48)));timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user){if(frameLabel!=null)frameLabel.setText("Select frame "+(p+1)+" / "+(s.getMax()+1));if(!scrubbing&&canAct())sim.seek(p);}}public void onStartTrackingTouch(SeekBar s){scrubbing=true;sim.playing=false;}public void onStopTrackingTouch(SeekBar s){scrubbing=false;if(canAct())sim.seek(s.getProgress());}});
+        LinearLayout r=row();flex(r,action("First",()->{if(canAct())sim.seek(0);}),5);flex(r,action("Latest",()->{if(canAct())sim.seekLatest();}),0);body.addView(r);space(body,6);LinearLayout stepRow=row();flex(stepRow,action("Previous",()->moveFrame(-1)),5);flex(stepRow,action("Next",()->moveFrame(1)),0);body.addView(stepRow);space(body,10);note("Frames are recorded snapshots, not individual solver steps. Resume from a recorded state to branch the experiment.");}
+    private void moveFrame(int delta){float[] a=sim.latest.get();if(a!=null&&canAct()){int i=Math.max(0,Math.min((int)a[15]-1,(int)a[14]+delta));sim.seek(i);}}
+    private void dataPanel(){
+        detailValues=new TextView[14];label("THERMODYNAMICS");metric(0,"Peak temperature","K");metric(1,"Peak pressure","GPa");metric(2,"Vapor fraction","%");space(body,12);label("MASS & ORBIT");metric(3,"Disk mass","lunar masses");metric(4,"Escaping material","%");metric(5,"Disk iron fraction","%");metric(6,"Angular momentum","Earth–Moon units");space(body,12);label("CONSERVATION");metric(7,"Energy drift","%");metric(8,"Angular momentum drift","%");note("Drift is relative to the solver's current reference state. Not a scientific validation certificate.");label("COMPUTATION");metric(9,"SPH particles","actual count");metric(10,"Render rate","frames/s");metric(11,"Solver capacity","steps/s · CPU");metric(12,"Render resolution","internal target");metric(13,"GPU","renderer");
     }
-    private String f(String fmt,Object... args){return String.format(Locale.US,fmt,args);}
-    private String format(float n){return n==(int)n?Integer.toString((int)n):f("%.1f",n);}
-    private String value(float n,String fmt){return Float.isFinite(n)?f(fmt,n):"—";}
+    private void metric(int i,String name,String unit){LinearLayout item=column();LinearLayout line=row();line.addView(text(name,13,INK,true),new LinearLayout.LayoutParams(0,-2,1));detailValues[i]=text("—",15,ACCENT,true);detailValues[i].setGravity(Gravity.END);detailValues[i].setMaxLines(3);line.addView(detailValues[i],new LinearLayout.LayoutParams(0,-2,1));item.addView(line);item.addView(text(unit,11,SECONDARY,false));item.setPadding(0,dp(7),0,dp(7));body.addView(item);divider(body);}
     private void refreshUi(){
+        if(status==null)return;int m=activeMode();if(m!=mode){mode=m;modeLabel.setText(MODES[m]);legend.setText(LEGENDS[m]);}
         String error=sim.error.get()!=null?sim.error.get():renderer.error;
-        if(error!=null){phase.setText("ERROR");phase.setTextColor(AMBER);hint.setText(error);hint.setVisibility(View.VISIBLE);play.setEnabled(false);return;}
-        hint.setVisibility(View.GONE);float[] a=sim.latest.get();if(a==null){play.setEnabled(false);return;}play.setEnabled(true);
-        boolean replay=a[28]>.5f&&!sim.playing;phase.setText(sim.playing?"LIVE":replay?"REPLAY":a[2]==0?"STAGED":"PAUSED");phase.setTextColor(sim.playing?CYAN:replay?AMBER:DIM);
-        play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch impact":"Resume");scenario.setText(PRESET_NAMES[selected]);
-        time.setText(value(a[3],"T+ %.3f h"));quickTemp.setText(value(a[4],"%.0f K"));quickDisk.setText(value(a[6],"%.2f M☾"));perf.setText(f("%.0f fps",renderer.fps));
-        if(timeline!=null&&!scrubbing){timeline.setMax(Math.max(1,(int)a[15]-1));timeline.setProgress((int)a[14]);timeline.setEnabled(a[15]>1);replayLabel.setText(f("Frame %d / %d · T+ %.3f h",(int)a[14]+1,(int)a[15],a[3]));}
-        if(detailValues!=null){String[] values={value(a[4],"%.0f K"),value(a[5],"%.1f GPa"),value(a[6],"%.3f M☾"),value(a[7],"%.2f%%"),value(a[8],"%.2f%%"),value(a[16],"%.1f%%"),value(a[9],"%.2f%%"),f("%d",(int)a[0]),f("%.0f fps · %s",renderer.fps,renderer.resolution),f("%.1f steps/s capacity · CPU",sim.physicsFps),renderer.gpu==null?"—":renderer.gpu};for(int i=0;i<values.length;i++)detailValues[i].setText(values[i]);}
+        if(error!=null){status.setText("ERROR");status.setTextColor(AMBER);hint.setText(error);hint.setVisibility(View.VISIBLE);play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);if(stageRun!=null)stageRun.setEnabled(false);return;}
+        hint.setVisibility(View.GONE);float[] a=sim.latest.get();if(a==null){play.setEnabled(false);step.setEnabled(false);reset.setEnabled(false);return;}
+        if(pending&&a!=beforeStage&&a[2]==0&&KEYS[selected].equals(sim.preset)){pending=false;beforeStage=null;}
+        boolean enabled=canAct();play.setEnabled(enabled);step.setEnabled(enabled);reset.setEnabled(enabled);if(open==0&&stageRun!=null)stageRun.setEnabled(enabled);
+        boolean replay=a[28]>.5f&&!sim.playing;status.setText(pending?"STAGING":sim.playing?"RUNNING":replay?"REPLAY":a[2]==0?"STAGED":"PAUSED");status.setTextColor(pending||replay?AMBER:sim.playing?GREEN:SECONDARY);
+        play.setText(sim.playing?"Pause":replay?"Resume here":a[2]==0?"Launch":"Resume");scenario.setText(PRESETS[selected]);time.setText(value(a[3],"T+ %.3f h"));
+        if(timeline!=null&&!scrubbing){timeline.setMax(Math.max(0,(int)a[15]-1));timeline.setProgress((int)a[14]);timeline.setEnabled(a[15]>1&&enabled);frameLabel.setText(f("Frame %d / %d · T+ %.3f h",(int)a[14]+1,(int)a[15],a[3]));}
+        if(detailValues!=null){String[] data={value(a[4],"%.0f"),value(a[5],"%.2f"),value(a[17],"%.2f"),value(a[6],"%.4f"),value(a[7],"%.2f"),value(a[16],"%.2f"),value(a[19],"%.4f"),value(a[9],"%+.3f"),value(a[8],"%+.3f"),f("%d",(int)a[0]),f("%.1f",renderer.fps),f("%.1f",sim.physicsFps),renderer.resolution,renderer.gpu==null?"—":renderer.gpu};for(int i=0;i<data.length;i++)detailValues[i].setText(data[i]);}
+    }
+    private void attachGestures(){
+        ScaleGestureDetector scale=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){renderer.autoFrame=false;renderer.distance=Math.max(2.8f,Math.min(100f,renderer.distance/d.getScaleFactor()));return true;}});
+        surface.setOnTouchListener(new View.OnTouchListener(){float x,y;boolean multi;public boolean onTouch(View v,MotionEvent e){scale.onTouchEvent(e);switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:x=e.getX();y=e.getY();multi=false;return true;case MotionEvent.ACTION_POINTER_DOWN:multi=true;return true;case MotionEvent.ACTION_POINTER_UP:multi=true;int next=e.getActionIndex()==0?1:0;if(next<e.getPointerCount()){x=e.getX(next);y=e.getY(next);}return true;case MotionEvent.ACTION_MOVE:if(e.getPointerCount()==1){if(!multi&&!scale.isInProgress()){float density=getResources().getDisplayMetrics().density;renderer.yaw+=(e.getX()-x)/density*.009f;renderer.pitch=Math.max(-1.54f,Math.min(1.54f,renderer.pitch+(e.getY()-y)/density*.009f));}multi=false;x=e.getX();y=e.getY();}return true;case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:multi=false;return true;default:return true;}}});
     }
     @Override protected void onResume(){super.onResume();active=true;sim.suspended=false;surface.onResume();main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){active=false;main.removeCallbacks(refresh);sim.suspended=true;surface.onPause();super.onPause();}
-    private void adapt(Configuration c){boolean compact=c.screenHeightDp>0&&c.screenHeightDp<480;quick.setVisibility(compact?View.GONE:View.VISIBLE);if(openTab>=0)sizePanel();}
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);adapt(c);}
-    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(openTab>=0)closePanel();else super.onBackPressed();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);root.post(this::applyLayout);}
+    @Override public void onBackPressed(){if(cinema)setCinema(false);else if(expanded){expanded=false;applyLayout();}else if(open>=0)closePanel();else super.onBackPressed();}
     @Override protected void onDestroy(){active=false;main.removeCallbacks(refresh);sim.close();super.onDestroy();}
 }

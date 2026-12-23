@@ -54,11 +54,11 @@ final class Simulation {
         try{long start=System.nanoTime();publish("theia.advance(0.036)");float rate=1e9f/Math.max(1,System.nanoTime()-start);physicsFps=physicsFps==0?rate:.9f*physicsFps+.1f*rate;}
         catch(Throwable e){fail(e);}
     }
-    void reset(String p,float a,float v,float m,int n,int seed){
+    void reset(String p,float a,float v,float m,int n,int seed,float core,float spin,float eos,float viscosity){
         playing=false;
         if(!p.matches("theia|synestia|grazing|headon|equalmass|double"))return;
-        if(!Float.isFinite(a)||!Float.isFinite(v)||!Float.isFinite(m))return;
-        submit(()->{publish("theia.reset('"+p+"',"+a+","+v+","+m+","+n+","+seed+")");preset=p;debt=0;});
+        if(!Float.isFinite(a)||!Float.isFinite(v)||!Float.isFinite(m)||!Float.isFinite(core)||!Float.isFinite(spin)||!Float.isFinite(eos)||!Float.isFinite(viscosity))return;
+        submit(()->{publish("theia.reset('"+p+"',"+a+","+v+","+m+","+n+","+seed+","+core+","+spin+","+eos+","+viscosity+")");preset=p;debt=0;});
     }
     void step(){playing=false;submit(()->publish("theia.advance(0.036)"));}
     void seek(int i){playing=false;submit(()->publish("theia.seek("+Math.max(0,i)+")"));}

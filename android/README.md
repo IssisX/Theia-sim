@@ -1,20 +1,20 @@
-# THEIA Cinema · Android v0.2.0
+# THEIA Lab · Android v0.3.0
 
-Native touch-first planetary impact lab for the Galaxy Z Fold6. No WebView. The Android debug build has a distinct application ID (`com.issisx.theia.cinema`) so it can install alongside v0.1.0 without requiring the previous debug signing key or uninstalling anything. The arm64-v8a APK is the phone build; x86_64 is built separately for emulator use.
+A native scientific workbench for the Galaxy Z Fold6. This is an interface release: the original SPH/Barnes–Hut equations, integration time step, shader assets and graphics renderer are unchanged. It has a separate debug application ID (`com.issisx.theia.lab`) so the two previous versions need not be uninstalled.
 
-## Changes from v0.1.0
-- The viewport always has its own layout region. Setup, View, Replay and Data panels are non-modal and occupy at most 250dp or approximately 40% of the space remaining after the compact header and controls. All principal controls remain available; cinema mode hides the deck and system bars, with an always-visible exit. Panel contents scroll independently. Opening setup does not pause the experiment; Apply explicitly stages a fresh run.
-- Cinematic rendering: instanced spherical particle impostors replace hardware-limited point sprites, with consistent depth reconstruction and world-space surface shading. Impact illumination uses actual shock/temperature fields, not a timed animation. Directional lighting, two-scale HDR bloom, edge-adaptive antialiasing, and dither are visual treatments. Six original scientific views remain selectable. Native-resolution compositing with Auto/Detail/Eco render resolution; Auto responds to observed render frame rate. The camera automatically frames both staged bodies, while touch orbit and pinch remain available.
-- Exact Latest replay capture: if the running engine is between recorded samples, capture the current frame before selecting the latest. Replay mode is reported by the actual bridge frame rather than inferred from the UI.
+## Workflow
 
-## Build
+- **Observe:** unobstructed viewport by default; compact transport and navigation, active color field and interpretive legend. Focus hides the chrome and has a visible exit. Camera fit, wide view, cutaway, follow, orbit and pinch remain available.
+- **Experiment:** at 560dp and wider the inspector sits beside the viewport, occupying at most 44% of its width (340dp maximum). On narrower displays it opens below the viewport, with a separate Expand/Split control. In the expanded editor the viewport is deliberately hidden, not covered by an overlay. The inspector has a fixed action footer and a separately scrollable body.
+- **Precise inputs:** scenario, angle, impact speed in escape-speed units, impactor mass ratio, requested particle count, deterministic seed, target iron-core fraction, target spin, EOS stiffness and shock viscosity. All numeric fields accept direct validated input. The latter four are existing upstream solver inputs passed through without changing the model. The preset updates geometry, composition and spin; other solver options and seed remain unchanged. Draft changes do not touch the running experiment. Discard restores current parameters; Stage starts a new experiment and asks before replacing a run with history.
+- **Timeline:** inspect recorded snapshots, first/latest, previous/next, exact replay position; distinguish a recorded snapshot from a solver step. Continuing from replay explicitly acknowledges branching.
+- **Data:** temperature, pressure, vapor fraction, disk mass, escaping fraction, disk iron, angular momentum, energy/angular momentum drift, particle count, render rate, CPU solver capacity, render resolution and graphics backend, with labels and units.
+- **Rendering:** all seven v0.2 observation modes and render-quality controls remain available. The cinematic palette is illustrative, not a calibrated radiance measurement. The solver time step is unchanged; transport rate changes wall-clock pacing.
 
-Android Studio / Gradle 8.11.1, Android SDK 35, JDK 17, Node 22+, Git and initial dependency network access. Run `gradle :app:assembleDebug` from `android`. The build retrieves the pinned upstream commit `d9aa864e747240322a86575bdace3faf64d7681d`, compiles its real 3D SPH/Barnes–Hut engine and recorder into the embedded V8 bundle, and applies explicit anchored patches to the original shader assets. Build assets are verified with `scripts/verify.mjs`. Use `THEIA_UPSTREAM` to point at an existing Git checkout and `THEIA_TSC` for an installed TypeScript compiler.
+## Verification and build
 
-The CI job builds both ABI splits, verifies each APK signature, and uploads the ARM64 phone APK. The web application remains untouched. No network permission is required by the installed app.
+Use SDK 35, JDK 17, Gradle 8.11.1 and Node 22+. Run `gradle :app:assembleDebug` in `android`. The pinned upstream source is `d9aa864e747240322a86575bdace3faf64d7681d`; its bridge fixture and actual compiled solver regression test include explicit-default equivalence and non-default parameter routing. CI assembles and verifies both ABI signatures, uploads the arm64 phone APK, and runs an installed x86_64 emulator interaction check at 600×700dp and 360×800dp. The emulator checks bounds, numeric validation, staging, stepping, focus and panel navigation. It saves captured runtime UI screenshots and logs. Actual Fold6 visual and touch acceptance remain separate from emulator testing.
 
-## Scientific and graphics limits
+## Limits
 
-The renderer is still native GLES 3.0; the physics solver still executes on a CPU worker. Vulkan is the preferred next-generation native Android graphics/compute target, but no Vulkan or GPU-SPH claim is made here. The solver is unchanged except for replay capture routing. Cinematic shading is interpretive (not calibrated radiance or scientific validation). The six scientific channels are separate from the cinematic palette. Real Fold6 visual quality, FPS, thermal behavior, touch and fold/unfold remain device acceptance requirements. The existing upstream solver is exploratory, not a validated research-grade collision prediction.
-
-Reference: https://developer.android.com/games/develop/vulkan/overview
+CPU physics and native GLES 3.0 remain as in v0.2.0. This release makes no Vulkan, GPU-compute or astrophysical validation claims. It exposes existing model parameters, not new physics. Earlier APKs and the upstream web application are preserved.

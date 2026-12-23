@@ -5,9 +5,9 @@ const {ExperimentRecorder} = require('./replayStore');
 let engine, recorder, frame=0, replaying=false, lastSnap=0;
 const HEADER=32;
 const pack = new Float32Array(HEADER + MAX_PARTICLES*12 + MAX_TRACERS*10);
-function reset(preset='theia', angle, velocity, mass, count=1200, seed=1337){
+function reset(preset='theia', angle, velocity, mass, count=1200, seed=1337, coreFrac, earthSpin, eosStiffness=1.0, viscosity=1.1){
  const p=SCENARIO_PRESETS[preset]; if(!p)throw Error('Invalid preset');
- engine=new PlanetaryPhysicsEngine({preset,seed,targetN:count,angle:angle??p.angle,vel:velocity??p.vel,massRatio:mass??p.massRatio,coreFrac:p.coreFrac,earthSpin:p.earthSpin});
+ engine=new PlanetaryPhysicsEngine({preset,seed,targetN:count,angle:angle??p.angle,vel:velocity??p.vel,massRatio:mass??p.massRatio,coreFrac:coreFrac??p.coreFrac,earthSpin:earthSpin??p.earthSpin,eosStiffness,viscosity});
  recorder=new ExperimentRecorder(); recorder.pushSnapshot(engine.captureSnapshot()); frame=0; replaying=false; lastSnap=engine.simTime;
  return snapshot();
 }

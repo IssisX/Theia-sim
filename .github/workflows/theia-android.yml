@@ -7,7 +7,7 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,9 +37,34 @@ jobs:
           for apk in app/build/outputs/apk/debug/*.apk; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           done
-          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk THEIA-Cinema-v0.2.0-arm64.apk
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk THEIA-Lab-v0.3.0-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: THEIA-Cinema-v0.2.0-arm64
-          path: android/THEIA-Cinema-v0.2.0-arm64.apk
+          name: THEIA-Lab-v0.3.0-arm64
+          path: android/THEIA-Lab-v0.3.0-arm64.apk
           if-no-files-found: error
+      - name: Enable KVM for Android UI tests
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise installed UI on two screen sizes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: 'pixel_6'
+          cores: 4
+          ram-size: 4096M
+          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim'
+          disable-animations: true
+          working-directory: android
+          script: adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk && python3 scripts/ui-smoke.py
+      - name: Save runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: THEIA-Lab-v0.3.0-ui-evidence
+          path: android/ui-results/
+          if-no-files-found: warn
