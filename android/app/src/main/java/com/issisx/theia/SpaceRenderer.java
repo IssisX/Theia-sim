@@ -80,7 +80,7 @@ final class SpaceRenderer implements GLSurfaceView.Renderer {
         long now=System.nanoTime();float dt=last==0?.016f:Math.min(.1f,(now-last)/1e9f);if(last!=0&&now-last>500_000_000L){sampleStart=0;sampleFrames=0;}last=now;timing(now);animation+=dt;
         try{
             if(currentCap!=cap())resizeTargets(cap());
-            float[] f=smoother.sample(simulation.renderFrame.get(),now,simulation.playing&&!simulation.suspended);
+            float[] f=smoother.sample(simulation.renderFrame.get(),now,simulation.isPlaying()&&!simulation.suspended);
             if(f!=null){uploadPair(smoother.from.data,smoother.to.data);uploadSparks(smoother.sparkFrame());blendImpact(smoother.alpha);}
             track(f,dt);
             float dpr=Math.max(1f,context.getResources().getDisplayMetrics().density*(float)sw/w),vw=sw/dpr,vh=sh/dpr;

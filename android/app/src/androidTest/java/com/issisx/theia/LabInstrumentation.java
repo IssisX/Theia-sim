@@ -120,15 +120,38 @@ public final class LabInstrumentation extends Instrumentation {
         View viewport=(View)field("surface");tap(viewport);waitFor("Focus tap hides chrome",()->ui(()->((View)field("focusChrome")).getVisibility())==View.GONE,5000);capture("04-focus-clean");
         tap(viewport);waitFor("Focus tap restores chrome",()->ui(()->((View)field("focusChrome")).isShown()),5000);
         click("4×");check(ui(()->((View)field("rateTray")).getParent())==field("focusChrome"),"Focus speed tray not in overlay");click("Max");check(Float.isInfinite(s.speed),"Focus speed not applied");click("Done");
-        click("Resume");waitFor("Focus resume",()->s.playing,10000);click("Pause");waitFor("Focus pause",()->!s.playing,10000);
+        click("Resume");waitFor("Focus resume",()->s.isPlaying(),10000);click("Pause");waitFor("Focus pause",()->!s.isPlaying(),10000);
         click("Exit focus");check(ui(()->((View)field("dock")).getVisibility())==View.VISIBLE,"Focus exit did not restore controls");
         panel("Data");check(view("Peak temperature",null)!=null,"Data not visible");click("Close");
-        panel("Timeline");click("First");waitFor("First recorded frame",()->s.latest.get()[28]>.5f&&s.latest.get()[2]==0,30000);
-        click("Next");waitFor("Next recorded frame",()->s.latest.get()[14]>0,30000);click("Previous");waitFor("Previous recorded frame",()->s.latest.get()[14]==0,30000);click("Latest");waitFor("Latest recorded frame",()->s.latest.get()[2]>0,30000);click("Close");
-        float branchBefore=s.latest.get()[2];click("Step");dialog("Continue");waitFor("Branch leaves replay",()->{check(s.error.get()==null,"Branch solver error: "+s.error.get());return s.latest.get()[28]==0&&s.latest.get()[2]>branchBefore;},30000);click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
+        panel("Timeline");
+        waitFor("Settled live state",()->!s.isBusy()&&!s.isPlaying()&&s.latest.get()[28]==0,30000);
+        // Hold the real worker so seek is queued but the published frame is still live.
+        Field wf=Simulation.class.getDeclaredField("worker");wf.setAccessible(true);
+        java.util.concurrent.ScheduledThreadPoolExecutor worker=(java.util.concurrent.ScheduledThreadPoolExecutor)wf.get(s);
+        java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+        worker.execute(()->{entered.countDown();try{release.await(20,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+        check(entered.await(10,java.util.concurrent.TimeUnit.SECONDS),"Worker not held");
+        float[] prior=s.latest.get();
+        try{
+            ui(()->{View firstButton=search(activity.getWindow().getDecorView(),"First",null);check(firstButton!=null&&firstButton.performClick(),"First dispatch");
+                check(s.isBusy()&&s.latest.get()==prior,"Seek not pending before publish");
+                // Even direct listener dispatch before the next UI refresh must be safe.
+                ((View)field("play")).performClick();((View)field("step")).performClick();
+                check(!s.isPlaying(),"Resume bypassed pending seek");
+                check(!s.resume(null)&&!s.step(null),"Simulation authority accepted stale commands");
+                return null;});
+        }finally{release.countDown();}
+        waitFor("First recorded frame",()->!s.isBusy()&&s.latest.get()[28]>.5f&&s.latest.get()[2]==0,30000);
+        float[] firstReplay=s.latest.get();
+        check(firstReplay[15]>=prior[15],"Unconfirmed seek truncated history");
+        click("Resume here");dialog("Cancel");check(!s.isPlaying()&&s.latest.get()==firstReplay,"Cancel resume modified history");
+        click("Step");dialog("Cancel");check(!s.isPlaying()&&s.latest.get()==firstReplay,"Cancel step modified history");
+        android.util.Log.i("TheiaTest","REPLAY_GUARD_PASS delayed seek rejected resume and step; history "+prior[15]+"/"+firstReplay[15]);
+        click("Next");waitFor("Next recorded frame",()->!s.isBusy()&&s.latest.get()[14]>0,30000);click("Previous");waitFor("Previous recorded frame",()->!s.isBusy()&&s.latest.get()[14]==0,30000);click("Latest");waitFor("Latest recorded frame",()->!s.isBusy()&&s.latest.get()[2]>0,30000);check(!s.resume(firstReplay)&&!s.step(firstReplay),"Stale replay approval accepted");click("Close");
+        float branchBefore=s.latest.get()[2];click("Step");dialog("Continue");waitFor("Branch leaves replay",()->{check(s.error.get()==null,"Branch solver error: "+s.error.get());return !s.isBusy()&&s.latest.get()[28]==0&&s.latest.get()[2]>branchBefore;},30000);click("Reset");dialog("Reset run");waitFor("Reset staged",()->s.latest.get()[2]==0&&view("STAGED",null)!=null,30000);
         check(s.error.get()==null,"Model failure: "+s.error.get());
         System.out.println("THEIA rates measured: 1x delta "+one+", 2x delta "+two);
-        capture("05-reset");Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus touch reveal/hide, focus transport, data, replay, branch, reset\n");finish(Activity.RESULT_OK,result);
+        capture("05-reset");Bundle result=new Bundle();result.putString("stream","THEIA_UI_PASS: sliders, draft, recommendations, staging, real 1x/2x time "+one+"/"+two+", 1.5x/2.5x/Max, pause, step, color field, quality, bloom, camera, focus touch reveal/hide, focus transport, data, replay, delayed-seek history guard, cancel and stale approval, branch, reset\n");finish(Activity.RESULT_OK,result);
     }
     @Override public void onStart(){try{test();}catch(Throwable t){try{capture("failure");}catch(Throwable ignored){}Bundle b=new Bundle();b.putString("stream","THEIA_UI_FAIL: "+android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,b);}}
 }

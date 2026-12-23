@@ -17,7 +17,10 @@ final class Simulation {
     final AtomicReference<FrameSmoother.Frame> renderFrame=new AtomicReference<>();
     private long renderEpoch;
     final AtomicReference<String> error=new AtomicReference<>();
-    volatile boolean playing=false, suspended=false, ready=false;
+    private volatile boolean playing=false, commandPending=false;
+    volatile boolean suspended=false, ready=false;
+    boolean isPlaying(){return playing;}
+    boolean isBusy(){return commandPending;}
     volatile float speed=1f;
     final PlaybackClock clock=new PlaybackClock();
     volatile String preset="theia";
@@ -60,23 +63,46 @@ final class Simulation {
         }
     }
     private void tick(){
-        if(!ready||!playing||suspended||error.get()!=null){clock.pause();return;}
+        if(!ready||!playing||commandPending||suspended||error.get()!=null){clock.pause();return;}
         long start=System.nanoTime();
         if(!clock.due(start,speed))return;
         try{publish("theia.advance(0.036)",true);clock.completed(start,System.nanoTime());}
         catch(Throwable e){fail(e);}
     }
-    void reset(String p,float a,float v,float m,int n,int seed,float core,float spin,float eos,float viscosity){
-        playing=false;
+    synchronized void reset(String p,float a,float v,float m,int n,int seed,float core,float spin,float eos,float viscosity){
         if(!p.matches("theia|synestia|grazing|headon|equalmass|double"))return;
         if(!Float.isFinite(a)||!Float.isFinite(v)||!Float.isFinite(m)||!Float.isFinite(core)||!Float.isFinite(spin)||!Float.isFinite(eos)||!Float.isFinite(viscosity))return;
         submit(()->{publish("theia.reset('"+p+"',"+a+","+v+","+m+","+n+","+seed+","+core+","+spin+","+eos+","+viscosity+")");preset=p;clock.reset();});
     }
-    void step(){playing=false;submit(()->{clock.pause();publish("theia.advance(0.036)");});}
-    void seek(int i){playing=false;submit(()->{clock.pause();publish("theia.seek("+Math.max(0,i)+")");});}
-    void seekLatest(){playing=false;submit(()->{clock.pause();publish("theia.seekLatest()");});}
+    synchronized void pause(){playing=false;}
+    // All transitions admitted here, before the worker starts a seek or publishes
+    // a new frame. Approval is the exact replay state shown to the user.
+    private boolean available(){return ready&&!commandPending&&error.get()==null&&!worker.isShutdown();}
+    private boolean authorized(float[] approval){
+        if(!available())return false;
+        float[] frame=latest.get();
+        return frame!=null&&(frame[28]<.5f?approval==null:approval==frame);
+    }
+    synchronized boolean resume(float[] approval){
+        if(!authorized(approval))return false;
+        playing=true;return true;
+    }
+    synchronized boolean step(float[] approval){
+        if(!authorized(approval))return false;
+        return submit(()->{clock.pause();publish("theia.advance(0.036)");});
+    }
+    synchronized void seek(int i){submit(()->{clock.pause();publish("theia.seek("+Math.max(0,i)+")");});}
+    synchronized void seekLatest(){submit(()->{clock.pause();publish("theia.seekLatest()");});}
     private interface Job{void run()throws Exception;}
-    private void submit(Job job){if(!ready||error.get()!=null)return;worker.execute(()->{try{job.run();}catch(Throwable e){fail(e);}});}
+    private synchronized boolean submit(Job job){
+        if(!available())return false;
+        // Set the gate synchronously, even while an existing solver step is running.
+        commandPending=true;playing=false;
+        try{
+            worker.execute(()->{try{job.run();}catch(Throwable e){fail(e);}finally{commandPending=false;}});
+            return true;
+        }catch(java.util.concurrent.RejectedExecutionException e){commandPending=false;return false;}
+    }
     private void fail(Throwable e){playing=false;error.set(e.getClass().getSimpleName()+": "+e.getMessage());android.util.Log.e("Theia", "Simulation failure",e);}
     void close(){playing=false;suspended=true;worker.execute(()->{if(runtime!=null)try{runtime.close();}catch(Exception e){android.util.Log.e("Theia","Close",e);}});worker.shutdown();}
 }
